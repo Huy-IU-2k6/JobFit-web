@@ -1,0 +1,48 @@
+# Environment files (NEVER commit real secrets)
+.env
+.env.local
+.env.*.local
+
+# Backend (Java / Maven)
+backend/target/
+backend/.mvn/timing.properties
+*.jar
+*.war
+*.ear
+*.class
+hs_err_pid*
+replay_pid*
+
+# Frontend (Node / Vite / TypeScript)
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/*.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Uploaded files & runtime logs
+uploads/
+backend/uploads/
+logs/
+backend/logs/
+*.log
+
+# IDE & Editor configs
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+*.swp
+*.swo
+.classpath
+.project
+.settings/
+
+# OS generated files
+.DS_Store
+Thumbs.db
+Desktop.ini
