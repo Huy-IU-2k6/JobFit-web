@@ -18,4 +18,10 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
     Optional<User> findByEmailVerificationToken(String token);
 
     long countByRoleAndActiveTrue(Role role);
+
+    long countByRole(Role role);
+
+    long countByActiveTrue();
+
+    long countByEmailVerifiedTrue();
 }

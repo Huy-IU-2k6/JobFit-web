@@ -3,9 +3,12 @@ package com.jobfit.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.jobfit.admin.audit.AuditLogService;
 import com.jobfit.auth.dto.AuthResponse;
 import com.jobfit.auth.dto.ChangePasswordRequest;
 import com.jobfit.auth.dto.LoginRequest;
@@ -43,6 +46,9 @@ class AuthAndUserServiceTest {
     @Mock
     private RefreshTokenRepository refreshTokenRepository;
 
+    @Mock
+    private AuditLogService auditLogService;
+
     private PasswordEncoder passwordEncoder;
     private JwtService jwtService;
     private LoginRateLimitService loginRateLimitService;
@@ -64,9 +70,10 @@ class AuthAndUserServiceTest {
                 refreshTokenRepository,
                 passwordEncoder,
                 jwtService,
-                loginRateLimitService
+                loginRateLimitService,
+                auditLogService
         );
-        userService = new UserService(userRepository, refreshTokenRepository, passwordEncoder);
+        userService = new UserService(userRepository, refreshTokenRepository, passwordEncoder, auditLogService);
     }
 
     @Test
@@ -85,10 +92,12 @@ class AuthAndUserServiceTest {
                 "<script>alert(1)</script>Nguyen Van A",
                 "+84901234567",
                 Role.EMPLOYER
-        ));
+        ), "127.0.0.1");
 
         ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
         verify(userRepository).save(userCaptor.capture());
+        verify(auditLogService).record(eq(100L), eq("USER"), eq(100L), eq("REGISTER"),
+                isNull(), any(), eq("127.0.0.1"));
         User saved = userCaptor.getValue();
 
         assertThat(saved.getEmail()).isEqualTo("new@jobfit.vn");
@@ -107,7 +116,8 @@ class AuthAndUserServiceTest {
         when(userRepository.existsByEmailIgnoreCase("seeker@jobfit.vn")).thenReturn(true);
 
         assertThatThrownBy(() -> authService.register(
-                new RegisterRequest("seeker@jobfit.vn", "Secure123!", "Le Quoc Bao", null, Role.JOB_SEEKER)
+                new RegisterRequest("seeker@jobfit.vn", "Secure123!", "Le Quoc Bao", null, Role.JOB_SEEKER),
+                "127.0.0.1"
         )).isInstanceOf(ConflictException.class);
     }
 
@@ -115,7 +125,8 @@ class AuthAndUserServiceTest {
     @DisplayName("register blocks self-registration as ADMIN or STAFF")
     void registerRejectsPrivilegedRole() {
         assertThatThrownBy(() -> authService.register(
-                new RegisterRequest("hacker@jobfit.vn", "Secure123!", "Attacker", null, Role.ADMIN)
+                new RegisterRequest("hacker@jobfit.vn", "Secure123!", "Attacker", null, Role.ADMIN),
+                "127.0.0.1"
         )).isInstanceOf(BadRequestException.class);
     }
 
@@ -190,10 +201,12 @@ class AuthAndUserServiceTest {
         when(userRepository.findByEmailVerificationToken(TokenHashUtil.sha256Hex(rawToken)))
                 .thenReturn(Optional.of(user));
 
-        authService.verifyEmail(rawToken);
+        authService.verifyEmail(rawToken, "127.0.0.1");
 
         assertThat(user.isEmailVerified()).isTrue();
         assertThat(user.getEmailVerificationToken()).isNull();
+        verify(auditLogService).record(eq(12L), eq("USER"), eq(12L), eq("VERIFY_EMAIL"),
+                any(), any(), eq("127.0.0.1"));
     }
 
     @Test
@@ -211,10 +224,12 @@ class AuthAndUserServiceTest {
         when(userRepository.findById(7L)).thenReturn(Optional.of(user));
         when(refreshTokenRepository.revokeAllActiveByUserId(7L)).thenReturn(2);
 
-        userService.changePassword(7L, new ChangePasswordRequest("Employer123!", "NewStrong123!"));
+        userService.changePassword(7L, new ChangePasswordRequest("Employer123!", "NewStrong123!"), "127.0.0.1");
 
         assertThat(passwordEncoder.matches("NewStrong123!", user.getPasswordHash())).isTrue();
         verify(refreshTokenRepository).revokeAllActiveByUserId(7L);
+        verify(auditLogService).record(eq(7L), eq("USER"), eq(7L), eq("PASSWORD_CHANGE"),
+                isNull(), any(), eq("127.0.0.1"));
     }
 
     @Test
@@ -232,10 +247,13 @@ class AuthAndUserServiceTest {
 
         UserProfileResponse updated = userService.updateProfile(
                 7L,
-                new UpdateProfileRequest("<b>Tran Hoang Nam</b>", "+84901234567")
+                new UpdateProfileRequest("<b>Tran Hoang Nam</b>", "+84901234567"),
+                "127.0.0.1"
         );
 
         assertThat(updated.getFullName()).isEqualTo("Tran Hoang Nam");
         assertThat(updated.getPhone()).isEqualTo("+84901234567");
+        verify(auditLogService).record(eq(7L), eq("USER"), eq(7L), eq("UPDATE_PROFILE"),
+                any(), any(), eq("127.0.0.1"));
     }
 }

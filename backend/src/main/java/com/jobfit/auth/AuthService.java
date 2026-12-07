@@ -1,5 +1,6 @@
 package com.jobfit.auth;
 
+import com.jobfit.admin.audit.AuditLogService;
 import com.jobfit.auth.dto.AuthResponse;
 import com.jobfit.auth.dto.LoginRequest;
 import com.jobfit.auth.dto.LogoutRequest;
@@ -14,7 +15,9 @@ import com.jobfit.common.exception.UnauthorizedException;
 import com.jobfit.config.LoginRateLimitService;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -37,13 +40,14 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final LoginRateLimitService loginRateLimitService;
+    private final AuditLogService auditLogService;
 
     /**
      * Registers a new {@code JOB_SEEKER} or {@code EMPLOYER} account, hashes the password with BCrypt(10),
-     * generates an email verification token, and issues an initial JWT token pair.
+     * generates an email verification token, records an audit event, and issues an initial JWT token pair.
      */
     @Transactional
-    public AuthResponse register(RegisterRequest request) {
+    public AuthResponse register(RegisterRequest request, String clientIp) {
         String normalizedEmail = normalizeEmail(request.email());
         Role targetRole = request.role() == null ? Role.JOB_SEEKER : request.role();
 
@@ -81,6 +85,12 @@ public class AuthService {
                 .build();
 
         User savedUser = userRepository.save(user);
+        Map<String, Object> registerSnapshot = new LinkedHashMap<>();
+        registerSnapshot.put("email", savedUser.getEmail());
+        registerSnapshot.put("fullName", savedUser.getFullName());
+        registerSnapshot.put("role", savedUser.getRole().name());
+        auditLogService.record(savedUser.getId(), "USER", savedUser.getId(), "REGISTER",
+                null, registerSnapshot, clientIp);
         log.info("Registered new user id={} role={}", savedUser.getId(), savedUser.getRole());
 
         return issueTokenPair(savedUser);
@@ -107,6 +117,12 @@ public class AuthService {
         }
 
         loginRateLimitService.reset(clientIp);
+        Map<String, Object> loginSnapshot = new LinkedHashMap<>();
+        loginSnapshot.put("email", user.getEmail());
+        loginSnapshot.put("role", user.getRole().name());
+        loginSnapshot.put("result", "SUCCESS");
+        auditLogService.record(user.getId(), "USER", user.getId(), "LOGIN",
+                null, loginSnapshot, clientIp);
         log.info("Successful login for user id={} role={} from ip={}", user.getId(), user.getRole(), clientIp);
 
         return issueTokenPair(user);
@@ -162,7 +178,7 @@ public class AuthService {
      * Verifies a user's email address using the one-time verification token issued during registration.
      */
     @Transactional
-    public void verifyEmail(String rawToken) {
+    public void verifyEmail(String rawToken, String clientIp) {
         if (rawToken == null || rawToken.isBlank()) {
             throw new BadRequestException("Verification token is required.");
         }
@@ -181,6 +197,8 @@ public class AuthService {
         user.setEmailVerificationToken(null);
         user.setEmailVerificationExpiresAt(null);
         userRepository.save(user);
+        auditLogService.record(user.getId(), "USER", user.getId(), "VERIFY_EMAIL",
+                Map.of("emailVerified", false), Map.of("emailVerified", true), clientIp);
         log.info("Verified email for user id={}", user.getId());
     }
 

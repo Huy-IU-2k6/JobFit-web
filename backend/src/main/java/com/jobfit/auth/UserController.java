@@ -4,8 +4,10 @@ import com.jobfit.auth.dto.ChangePasswordRequest;
 import com.jobfit.auth.dto.UpdateProfileRequest;
 import com.jobfit.auth.dto.UserProfileResponse;
 import com.jobfit.common.ApiResponse;
+import com.jobfit.common.ClientIpResolver;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -46,9 +48,11 @@ public class UserController {
     @Operation(summary = "Update current authenticated user's profile")
     public ResponseEntity<ApiResponse<UserProfileResponse>> updateMyProfile(
             @AuthenticationPrincipal UserPrincipal principal,
-            @Valid @RequestBody UpdateProfileRequest request
+            @Valid @RequestBody UpdateProfileRequest request,
+            HttpServletRequest servletRequest
     ) {
-        UserProfileResponse updated = userService.updateProfile(principal.getId(), request);
+        UserProfileResponse updated = userService.updateProfile(
+                principal.getId(), request, ClientIpResolver.resolve(servletRequest));
         return ResponseEntity.ok(ApiResponse.ok("Profile updated successfully.", updated));
     }
 
@@ -59,9 +63,10 @@ public class UserController {
     @Operation(summary = "Change current user's password and revoke existing refresh tokens")
     public ResponseEntity<ApiResponse<Void>> changeMyPassword(
             @AuthenticationPrincipal UserPrincipal principal,
-            @Valid @RequestBody ChangePasswordRequest request
+            @Valid @RequestBody ChangePasswordRequest request,
+            HttpServletRequest servletRequest
     ) {
-        userService.changePassword(principal.getId(), request);
+        userService.changePassword(principal.getId(), request, ClientIpResolver.resolve(servletRequest));
         return ResponseEntity.ok(ApiResponse.ok(
                 "Password changed successfully. Please sign in again on other devices."));
     }

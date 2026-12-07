@@ -38,8 +38,11 @@ public class AuthController {
      */
     @PostMapping("/register")
     @Operation(summary = "Register a new account (JOB_SEEKER or EMPLOYER)")
-    public ResponseEntity<ApiResponse<AuthResponse>> register(@Valid @RequestBody RegisterRequest request) {
-        AuthResponse response = authService.register(request);
+    public ResponseEntity<ApiResponse<AuthResponse>> register(
+            @Valid @RequestBody RegisterRequest request,
+            HttpServletRequest servletRequest
+    ) {
+        AuthResponse response = authService.register(request, ClientIpResolver.resolve(servletRequest));
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok("Account registered successfully.", response));
     }
@@ -86,8 +89,11 @@ public class AuthController {
      */
     @GetMapping("/verify-email")
     @Operation(summary = "Verify account email using a one-time verification token")
-    public ResponseEntity<ApiResponse<Void>> verifyEmail(@RequestParam("token") String token) {
-        authService.verifyEmail(token);
+    public ResponseEntity<ApiResponse<Void>> verifyEmail(
+            @RequestParam("token") String token,
+            HttpServletRequest servletRequest
+    ) {
+        authService.verifyEmail(token, ClientIpResolver.resolve(servletRequest));
         return ResponseEntity.ok(ApiResponse.ok("Email verified successfully."));
     }
 }
