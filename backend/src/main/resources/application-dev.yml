@@ -1,0 +1,16 @@
+spring:
+  jpa:
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+
+app:
+  debug-errors: true
+
+logging:
+  level:
+    root: INFO
+    com.jobfit: DEBUG
+    org.springframework.security: INFO
+    org.hibernate.SQL: DEBUG
