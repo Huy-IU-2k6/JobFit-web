@@ -1,0 +1,241 @@
+package com.jobfit.auth;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.jobfit.auth.dto.AuthResponse;
+import com.jobfit.auth.dto.ChangePasswordRequest;
+import com.jobfit.auth.dto.LoginRequest;
+import com.jobfit.auth.dto.RefreshTokenRequest;
+import com.jobfit.auth.dto.RegisterRequest;
+import com.jobfit.auth.dto.UpdateProfileRequest;
+import com.jobfit.auth.dto.UserProfileResponse;
+import com.jobfit.common.exception.BadRequestException;
+import com.jobfit.common.exception.ConflictException;
+import com.jobfit.common.exception.ForbiddenException;
+import com.jobfit.common.exception.UnauthorizedException;
+import com.jobfit.config.LoginRateLimitService;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+/**
+ * Unit tests covering {@link AuthService} and {@link UserService} business rules and security guarantees.
+ */
+@ExtendWith(MockitoExtension.class)
+class AuthAndUserServiceTest {
+
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private RefreshTokenRepository refreshTokenRepository;
+
+    private PasswordEncoder passwordEncoder;
+    private JwtService jwtService;
+    private LoginRateLimitService loginRateLimitService;
+    private AuthService authService;
+    private UserService userService;
+
+    @BeforeEach
+    void setUp() {
+        passwordEncoder = new BCryptPasswordEncoder(10);
+        JwtProperties properties = new JwtProperties();
+        properties.setSecret("jobfit-unit-test-secret-key-at-least-32-bytes-long");
+        properties.setAccessExpirationMs(900_000L);
+        properties.setRefreshExpirationMs(604_800_000L);
+        jwtService = new JwtService(properties);
+        loginRateLimitService = new LoginRateLimitService(5, 1);
+
+        authService = new AuthService(
+                userRepository,
+                refreshTokenRepository,
+                passwordEncoder,
+                jwtService,
+                loginRateLimitService
+        );
+        userService = new UserService(userRepository, refreshTokenRepository, passwordEncoder);
+    }
+
+    @Test
+    @DisplayName("register hashes password with BCrypt(10), sanitizes HTML, and issues token pair")
+    void registerSuccess() {
+        when(userRepository.existsByEmailIgnoreCase("new@jobfit.vn")).thenReturn(false);
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            u.setId(100L);
+            return u;
+        });
+
+        AuthResponse response = authService.register(new RegisterRequest(
+                "  NEW@JobFit.vn ",
+                "Secure123!",
+                "<script>alert(1)</script>Nguyen Van A",
+                "+84901234567",
+                Role.EMPLOYER
+        ));
+
+        ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(userCaptor.capture());
+        User saved = userCaptor.getValue();
+
+        assertThat(saved.getEmail()).isEqualTo("new@jobfit.vn");
+        assertThat(saved.getFullName()).isEqualTo("Nguyen Van A");
+        assertThat(saved.getRole()).isEqualTo(Role.EMPLOYER);
+        assertThat(passwordEncoder.matches("Secure123!", saved.getPasswordHash())).isTrue();
+        assertThat(saved.getEmailVerificationToken()).isNotBlank();
+        assertThat(response.getAccessToken()).isNotBlank();
+        assertThat(response.getRefreshToken()).isNotBlank();
+        assertThat(response.isVerificationRequired()).isTrue();
+    }
+
+    @Test
+    @DisplayName("register rejects duplicate email with 409 Conflict")
+    void registerRejectsDuplicateEmail() {
+        when(userRepository.existsByEmailIgnoreCase("seeker@jobfit.vn")).thenReturn(true);
+
+        assertThatThrownBy(() -> authService.register(
+                new RegisterRequest("seeker@jobfit.vn", "Secure123!", "Le Quoc Bao", null, Role.JOB_SEEKER)
+        )).isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    @DisplayName("register blocks self-registration as ADMIN or STAFF")
+    void registerRejectsPrivilegedRole() {
+        assertThatThrownBy(() -> authService.register(
+                new RegisterRequest("hacker@jobfit.vn", "Secure123!", "Attacker", null, Role.ADMIN)
+        )).isInstanceOf(BadRequestException.class);
+    }
+
+    @Test
+    @DisplayName("login records failed attempt on bad password and blocks deactivated accounts")
+    void loginFailuresAndDeactivatedAccount() {
+        User activeUser = User.builder()
+                .id(1L)
+                .email("seeker@jobfit.vn")
+                .passwordHash(passwordEncoder.encode("Seeker123!"))
+                .fullName("Le Quoc Bao")
+                .role(Role.JOB_SEEKER)
+                .active(true)
+                .emailVerified(true)
+                .build();
+
+        when(userRepository.findByEmailIgnoreCase("seeker@jobfit.vn")).thenReturn(Optional.of(activeUser));
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("seeker@jobfit.vn", "WrongPass1!"), "10.0.0.1"))
+                .isInstanceOf(UnauthorizedException.class);
+
+        activeUser.setActive(false);
+        assertThatThrownBy(() -> authService.login(new LoginRequest("seeker@jobfit.vn", "Seeker123!"), "10.0.0.2"))
+                .isInstanceOf(ForbiddenException.class);
+    }
+
+    @Test
+    @DisplayName("refresh rotates token and rejects already-revoked tokens")
+    void refreshRotatesAndRejectsRevoked() {
+        User user = User.builder()
+                .id(4L)
+                .email("seeker@jobfit.vn")
+                .fullName("Le Quoc Bao")
+                .role(Role.JOB_SEEKER)
+                .active(true)
+                .emailVerified(true)
+                .build();
+
+        String rawToken = "opaque-refresh-token-value";
+        RefreshToken stored = RefreshToken.builder()
+                .id(10L)
+                .user(user)
+                .tokenHash(TokenHashUtil.sha256Hex(rawToken))
+                .expiresAt(LocalDateTime.now(ZoneOffset.UTC).plusDays(7))
+                .revoked(false)
+                .build();
+
+        when(refreshTokenRepository.findByTokenHashWithUser(TokenHashUtil.sha256Hex(rawToken)))
+                .thenReturn(Optional.of(stored));
+
+        AuthResponse rotated = authService.refresh(new RefreshTokenRequest(rawToken));
+        assertThat(stored.isRevoked()).isTrue();
+        assertThat(rotated.getRefreshToken()).isNotEqualTo(rawToken);
+
+        // Second attempt with the now-revoked token must fail with 401
+        assertThatThrownBy(() -> authService.refresh(new RefreshTokenRequest(rawToken)))
+                .isInstanceOf(UnauthorizedException.class);
+    }
+
+    @Test
+    @DisplayName("verifyEmail marks user verified when valid token is supplied")
+    void verifyEmailMarksVerified() {
+        String rawToken = "verify-me-token";
+        User user = User.builder()
+                .id(12L)
+                .email("verify@jobfit.vn")
+                .emailVerified(false)
+                .emailVerificationToken(TokenHashUtil.sha256Hex(rawToken))
+                .emailVerificationExpiresAt(LocalDateTime.now(ZoneOffset.UTC).plusHours(2))
+                .build();
+
+        when(userRepository.findByEmailVerificationToken(TokenHashUtil.sha256Hex(rawToken)))
+                .thenReturn(Optional.of(user));
+
+        authService.verifyEmail(rawToken);
+
+        assertThat(user.isEmailVerified()).isTrue();
+        assertThat(user.getEmailVerificationToken()).isNull();
+    }
+
+    @Test
+    @DisplayName("changePassword verifies current password, updates hash, and revokes all refresh tokens")
+    void changePasswordRevokesTokens() {
+        User user = User.builder()
+                .id(7L)
+                .email("hr@techviet.vn")
+                .passwordHash(passwordEncoder.encode("Employer123!"))
+                .fullName("Tran Hoang Nam")
+                .role(Role.EMPLOYER)
+                .active(true)
+                .build();
+
+        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(refreshTokenRepository.revokeAllActiveByUserId(7L)).thenReturn(2);
+
+        userService.changePassword(7L, new ChangePasswordRequest("Employer123!", "NewStrong123!"));
+
+        assertThat(passwordEncoder.matches("NewStrong123!", user.getPasswordHash())).isTrue();
+        verify(refreshTokenRepository).revokeAllActiveByUserId(7L);
+    }
+
+    @Test
+    @DisplayName("updateProfile sanitizes full name and phone")
+    void updateProfileSanitizesInputs() {
+        User user = User.builder()
+                .id(7L)
+                .email("hr@techviet.vn")
+                .fullName("Old Name")
+                .role(Role.EMPLOYER)
+                .active(true)
+                .build();
+        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UserProfileResponse updated = userService.updateProfile(
+                7L,
+                new UpdateProfileRequest("<b>Tran Hoang Nam</b>", "+84901234567")
+        );
+
+        assertThat(updated.getFullName()).isEqualTo("Tran Hoang Nam");
+        assertThat(updated.getPhone()).isEqualTo("+84901234567");
+    }
+}
