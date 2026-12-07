@@ -1,0 +1,12 @@
+spring:
+  jpa:
+    show-sql: false
+
+app:
+  debug-errors: false
+
+logging:
+  level:
+    root: WARN
+    com.jobfit: INFO
+    org.springframework.security: WARN
