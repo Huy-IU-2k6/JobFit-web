@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, CheckCheck, Wifi, WifiOff } from 'lucide-react';
+import { Bell, CheckCheck, MailOpen, Wifi, WifiOff } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { notificationApi } from '@/api/notificationApi';
 import { EmptyState } from '@/components/EmptyState';
@@ -20,7 +20,7 @@ import { formatLocalDateTime, formatRelative } from '@/utils/pipelineFormat';
  */
 export function NotificationsPage() {
   const { user } = useAuth();
-  const { unreadCount, streamState, liveVersion, markRead, markAllRead } = useNotifications();
+  const { unreadCount, streamState, liveVersion, markRead, markAllRead, refresh } = useNotifications();
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [page, setPage] = useState(0);
   const [size, setSize] = useState<PageSizeOption>(20);
@@ -44,6 +44,15 @@ export function NotificationsPage() {
   const open = async (n: AppNotification) => {
     if (!n.read) await markRead(n.id).catch(() => undefined);
     navigate(notificationTarget(n, user?.role));
+  };
+
+  const markUnread = async (n: AppNotification) => {
+    try {
+      await notificationApi.markUnread(n.id);
+      await Promise.all([load(), refresh()]);
+    } catch (err) {
+      toast.error(parseApiError(err).message);
+    }
   };
 
   const readAll = async () => {
@@ -108,7 +117,7 @@ export function NotificationsPage() {
         <>
           <ul className="card divide-y divide-surface-border overflow-hidden">
             {result.items.map((n) => (
-              <li key={n.id}>
+              <li key={n.id} className="flex items-stretch">
                 <button
                   type="button"
                   onClick={() => void open(n)}
@@ -125,6 +134,17 @@ export function NotificationsPage() {
                     <span className="mt-0.5 block text-sm text-slate-600">{n.message}</span>
                   </span>
                 </button>
+                {n.read && (
+                  <button
+                    type="button"
+                    onClick={() => void markUnread(n)}
+                    aria-label={`Mark "${n.title}" as unread`}
+                    title="Mark as unread"
+                    className="flex w-12 shrink-0 items-center justify-center text-slate-400 transition-colors hover:bg-surface-muted hover:text-brand-700 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-brand-500"
+                  >
+                    <MailOpen className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
               </li>
             ))}
           </ul>
