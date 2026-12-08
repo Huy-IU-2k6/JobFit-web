@@ -51,6 +51,7 @@ springdoc:
 
 app:
   base-url: ${APP_BASE_URL:http://localhost:5173}
+  timezone: ${APP_TIMEZONE:Asia/Ho_Chi_Minh}
   debug-errors: false
   jwt:
     secret: ${JWT_SECRET:}
@@ -62,6 +63,9 @@ app:
     dir: ${UPLOAD_DIR:./uploads/resumes}
   mail:
     enabled: ${MAIL_ENABLED:false}
+    from: ${MAIL_FROM:no-reply@jobfit.vn}
+  interview:
+    reminder-cron: ${INTERVIEW_REMINDER_CRON:0 0 * * * *}
   rate-limit:
     login-max-failed-attempts: 5
     login-window-minutes: 1
