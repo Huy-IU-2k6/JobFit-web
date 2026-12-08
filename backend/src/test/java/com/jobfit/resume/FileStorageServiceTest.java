@@ -77,8 +77,20 @@ class FileStorageServiceTest {
     void preventsPathTraversal() {
         assertThat(FileStorageService.sanitizeOriginalName("../../etc/passwd.pdf")).isEqualTo("passwd.pdf");
         assertThat(FileStorageService.sanitizeOriginalName("..\\..\\evil<script>.pdf")).isEqualTo("evil_script_.pdf");
+        assertThat(FileStorageService.sanitizeOriginalName("../../evil<script>.pdf")).isEqualTo("evil_script_.pdf");
         assertThatThrownBy(() -> service.loadPdf("/uploads/resumes/../../secret.pdf"))
                 .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("Windows-illegal characters in client file names never cause an exception (no HTTP 500)")
+    void windowsIllegalCharactersAreSanitized() throws Exception {
+        assertThat(FileStorageService.sanitizeOriginalName("C:\\Users\\bao\\my:cv?*|\"v2\".pdf"))
+                .isEqualTo("my_cv____v2_.pdf");
+        assertThat(FileStorageService.sanitizeOriginalName("..")).isEqualTo("resume.pdf");
+
+        MockMultipartFile file = new MockMultipartFile("file", "../../evil<script>:?.pdf", "application/pdf", PDF);
+        assertThat(service.storePdf(file).originalName()).isEqualTo("evil_script___.pdf");
     }
 
     @Test

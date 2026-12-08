@@ -21,11 +21,11 @@ public interface ApplicationRepository extends JpaRepository<Application, Long> 
 
     boolean existsByResumeIdAndStatusIn(Long resumeId, Collection<ApplicationStatus> statuses);
 
-    @EntityGraph(attributePaths = {"job", "job.company", "seeker", "resume"})
+    @EntityGraph(attributePaths = {"job", "job.company", "seeker", "resume", "resume.skills", "resume.skills.skill"})
     @Query("SELECT a FROM Application a WHERE a.id = :id")
     Optional<Application> findDetailedById(@Param("id") Long id);
 
-    @EntityGraph(attributePaths = {"job", "job.company", "resume"})
+    @EntityGraph(attributePaths = {"job", "job.company", "seeker", "resume"})
     @Query("SELECT a FROM Application a WHERE a.seeker.id = :seekerId "
             + "AND (:status IS NULL OR a.status = :status)")
     Page<Application> findBySeeker(

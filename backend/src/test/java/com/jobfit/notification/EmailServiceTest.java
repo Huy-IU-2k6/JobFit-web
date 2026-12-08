@@ -45,6 +45,14 @@ class EmailServiceTest {
     }
 
     @Test
+    @DisplayName("Calendar attachments use method=CANCEL for cancellations and REQUEST otherwise")
+    void calendarMethodMatchesContent() {
+        assertThat(EmailService.calendarMethod("BEGIN:VCALENDAR\r\nMETHOD:CANCEL\r\nEND:VCALENDAR\r\n")).isEqualTo("CANCEL");
+        assertThat(EmailService.calendarMethod("BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nEND:VCALENDAR\r\n")).isEqualTo("REQUEST");
+        assertThat(EmailService.calendarMethod(null)).isEqualTo("REQUEST");
+    }
+
+    @Test
     @DisplayName("Enabled mail with a configured sender delivers the message")
     void sendsWhenEnabled() {
         when(provider.getIfAvailable()).thenReturn(sender);

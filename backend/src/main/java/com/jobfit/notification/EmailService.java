@@ -95,7 +95,7 @@ public class EmailService {
                 helper.addAttachment(
                         icsFileName == null ? "invite.ics" : icsFileName,
                         new ByteArrayResource(icsContent.getBytes(StandardCharsets.UTF_8)),
-                        "text/calendar; charset=UTF-8; method=REQUEST"
+                        "text/calendar; charset=UTF-8; method=" + calendarMethod(icsContent)
                 );
             }
             mailSender.send(message);
@@ -105,5 +105,13 @@ public class EmailService {
             log.warn("Email delivery to {} failed: {}", to, ex.getMessage());
             return false;
         }
+    }
+
+    /**
+     * Returns the iTIP method of the calendar (REQUEST for invites/updates, CANCEL for cancellations) so the
+     * MIME part matches the METHOD property and mail clients remove cancelled events.
+     */
+    static String calendarMethod(String icsContent) {
+        return icsContent != null && icsContent.contains("\r\nMETHOD:CANCEL\r\n") ? "CANCEL" : "REQUEST";
     }
 }
