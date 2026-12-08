@@ -100,15 +100,24 @@ export function InterviewSchedulerModal({
       setAvailability(null);
       return undefined;
     }
+    // `active` guards against a slower, older response overwriting the result for the latest slot.
+    let active = true;
     setChecking(true);
     const timer = setTimeout(() => {
       interviewApi
         .availability(applicationId, `${start}:00`, `${end}:00`, interview?.id)
-        .then(setAvailability)
-        .catch(() => setAvailability(null))
-        .finally(() => setChecking(false));
+        .then((result) => {
+          if (active) setAvailability(result);
+        })
+        .catch(() => {
+          if (active) setAvailability(null);
+        })
+        .finally(() => {
+          if (active) setChecking(false);
+        });
     }, 400);
     return () => {
+      active = false;
       clearTimeout(timer);
       setChecking(false);
     };
