@@ -73,5 +73,6 @@ class NotificationServiceTest {
         when(repository.findByIdAndUserId(9L, 4L)).thenReturn(Optional.of(n));
 
         assertThat(service.markRead(4L, 9L).read()).isTrue();
+        assertThat(service.markUnread(4L, 9L).read()).isFalse();
     }
 }

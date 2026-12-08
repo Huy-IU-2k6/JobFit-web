@@ -609,6 +609,7 @@ Returns filterable, multi-column sortable, paginated immutable audit trail recor
 | `GET` | `/api/v1/notifications` | Authenticated | My notifications newest first (`unreadOnly=true`, pagination) |
 | `GET` | `/api/v1/notifications/unread-count` | Authenticated | `{ "unreadCount": 3 }` for the bell badge |
 | `PATCH` | `/api/v1/notifications/{id}/read` | Owner | Mark one notification as read (other users' IDs return `404`) |
+| `PATCH` | `/api/v1/notifications/{id}/unread` | Owner | Mark one notification as unread again |
 | `PATCH` | `/api/v1/notifications/read-all` | Authenticated | Mark all my notifications as read |
 
 ### 7.2 Secure PDF Upload & Auto Skill Parser

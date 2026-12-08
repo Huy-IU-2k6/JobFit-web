@@ -111,6 +111,17 @@ public class NotificationService {
     }
 
     /**
+     * Marks one notification as unread again (e.g. to keep it as a reminder). Anti-IDOR like {@link #markRead}.
+     */
+    @Transactional
+    public NotificationResponse markUnread(Long userId, Long notificationId) {
+        Notification notification = notificationRepository.findByIdAndUserId(notificationId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Notification", notificationId));
+        notification.setRead(false);
+        return NotificationResponse.from(notification);
+    }
+
+    /**
      * Marks all unread notifications of the user as read.
      *
      * @return number of notifications updated

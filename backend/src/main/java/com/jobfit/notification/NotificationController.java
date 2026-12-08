@@ -69,6 +69,16 @@ public class NotificationController {
                 notificationService.markRead(principal.getId(), id)));
     }
 
+    @PatchMapping("/{id}/unread")
+    @Operation(summary = "Mark one of my notifications as unread")
+    public ResponseEntity<ApiResponse<NotificationResponse>> markUnread(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok("Notification marked as unread.",
+                notificationService.markUnread(principal.getId(), id)));
+    }
+
     @PatchMapping("/read-all")
     @Operation(summary = "Mark all my notifications as read")
     public ResponseEntity<ApiResponse<Map<String, Integer>>> markAllRead(@AuthenticationPrincipal UserPrincipal principal) {
