@@ -122,7 +122,11 @@ public class FileStorageService {
         if (fileUrl == null || fileUrl.isBlank()) {
             throw new ResourceNotFoundException("This resume has no uploaded PDF file.");
         }
-        String fileName = Paths.get(fileUrl).getFileName().toString();
+        String normalizedUrl = fileUrl.replace('\\', '/');
+        String fileName = normalizedUrl.substring(normalizedUrl.lastIndexOf('/') + 1);
+        if (fileName.isBlank() || !fileName.matches("[A-Za-z0-9._\\-]+")) {
+            throw new ResourceNotFoundException("The PDF file for this resume is no longer available.");
+        }
         Path path = resolveInsideRoot(fileName);
         if (!Files.isRegularFile(path)) {
             throw new ResourceNotFoundException("The PDF file for this resume is no longer available.");
@@ -148,9 +152,12 @@ public class FileStorageService {
         if (originalName == null || originalName.isBlank()) {
             return "resume.pdf";
         }
-        String baseName = Paths.get(originalName.replace('\\', '/')).getFileName().toString();
+        // Plain string handling only: Paths.get() throws InvalidPathException on Windows for characters
+        // such as < > : " | ? * in client-supplied names, which would surface as HTTP 500.
+        String normalized = originalName.replace('\\', '/');
+        String baseName = normalized.substring(normalized.lastIndexOf('/') + 1);
         String cleaned = baseName.replaceAll("[^A-Za-z0-9._ \\-()]", "_").trim();
-        if (cleaned.isEmpty()) {
+        if (cleaned.isEmpty() || cleaned.equals(".") || cleaned.equals("..")) {
             cleaned = "resume.pdf";
         }
         return cleaned.length() > MAX_ORIGINAL_NAME_LENGTH
