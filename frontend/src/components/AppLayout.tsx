@@ -27,6 +27,7 @@ import { useAuth } from '@/context/AuthContext';
 import type { Role } from '@/types';
 import { ROLE_BADGE_CLASSES, ROLE_LABELS } from '@/utils/formatters';
 import { Breadcrumb } from './Breadcrumb';
+import { NotificationBell } from './pipeline/NotificationBell';
 
 interface NavItem {
   label: string;
@@ -254,6 +255,7 @@ export function AppLayout() {
           <div className="flex items-center gap-2 sm:gap-3">
             {isAuthenticated && user ? (
               <>
+                <NotificationBell />
                 <Link
                   to="/profile"
                   className="hidden items-center gap-2.5 rounded-lg bg-brand-800/80 px-3 py-1.5 text-left transition-colors hover:bg-brand-800 focus:outline-none focus:ring-2 focus:ring-white sm:flex"
