@@ -556,3 +556,184 @@ Returns filterable, multi-column sortable, paginated immutable audit trail recor
   "timestamp": "2026-12-07T10:47:00Z"
 }
 ```
+
+---
+
+## 7. Candidate Pipeline Endpoints (`resume/`, `application/`, `interview/`, `notification/` — Lê Tấn Thịnh)
+
+### 7.1 Endpoint Index
+
+#### Resumes (`resume/`)
+
+| Method | Endpoint | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/resumes` (multipart) | `JOB_SEEKER` | Upload a PDF CV (`file` part + optional `title`, `summary`, `yearsOfExperience`, `expectedSalary`); PDFBox extracts text and auto-attaches detected skills |
+| `GET` | `/api/v1/resumes` | `JOB_SEEKER` | List my active resumes (default first) |
+| `GET` | `/api/v1/resumes/{id}` | Owner, receiving `EMPLOYER`, `STAFF`, `ADMIN` | Resume details, skills, and a 1,000-character parsed-text preview |
+| `PUT` | `/api/v1/resumes/{id}` | Owner | Update title, summary, experience, expected salary, and replace the skill list |
+| `PATCH` | `/api/v1/resumes/{id}/default` | Owner | Make this my default resume (exactly one default per seeker) |
+| `POST` | `/api/v1/resumes/{id}/reparse` | Owner | Re-run the skill detector on the stored text and add newly found skills |
+| `DELETE` | `/api/v1/resumes/{id}` | Owner | Soft delete (blocked with `409 RESUME_IN_USE` while attached to an in-progress application) |
+| `GET` | `/api/v1/resumes/{id}/file` | Owner, receiving `EMPLOYER`, `STAFF`, `ADMIN` | Stream the PDF inline (`application/pdf`, `Cache-Control: no-store`) for preview |
+
+#### Applications (`application/`)
+
+| Method | Endpoint | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/applications` | `JOB_SEEKER` | Apply to an `OPEN`, non-expired job with one of my resumes; stores a `match_score` snapshot |
+| `GET` | `/api/v1/applications/match-preview?jobId=&resumeId=` | `JOB_SEEKER` | Weighted match score + matched / missing required skills before applying |
+| `GET` | `/api/v1/applications/me` | `JOB_SEEKER` | My applications (`status` filter, sort `createdAt/updatedAt/matchScore/status`, pagination `10/20/50/100`) |
+| `GET` | `/api/v1/applications/pipeline` | `EMPLOYER` (own jobs), `STAFF`, `ADMIN` (with `jobId`) | Applicant pipeline ranked by `matchScore DESC` (optional `jobId`, `status`) |
+| `GET` | `/api/v1/applications/{id}` | Owner seeker or job employer | Detail with status timeline (from `audit_logs`) and live match breakdown |
+| `PATCH` | `/api/v1/applications/{id}/status` | Job `EMPLOYER`, `STAFF`, `ADMIN` | Move through the workflow (`{ "status": "REVIEWING", "note": "..." }`) |
+| `POST` | `/api/v1/applications/{id}/withdraw` | Owner seeker | Withdraw from any non-terminal state (optional `{ "reason": "..." }`) |
+
+#### Interviews (`interview/`)
+
+| Method | Endpoint | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/interviews` | Job `EMPLOYER` | Book an interview for a `SHORTLISTED` application (`409 INTERVIEW_CONFLICT` on overlap) |
+| `GET` | `/api/v1/interviews/availability?applicationId=&start=&end=` | Job `EMPLOYER` | Live check of interviewer and candidate availability (`excludeInterviewId` for reschedules) |
+| `GET` | `/api/v1/interviews/me` | `JOB_SEEKER`, `EMPLOYER` | Interviews I attend (seeker) or conduct (employer); `status`, `upcoming=true`, pagination |
+| `GET` | `/api/v1/interviews/application/{applicationId}` | Owner seeker or job employer | All interview rounds of an application |
+| `GET` | `/api/v1/interviews/{id}` | Owner seeker or job employer | Interview details (score/feedback visible to the employer only) |
+| `PATCH` | `/api/v1/interviews/{id}/reschedule` | Interviewer | Move to a new conflict-free slot; resets the 24h reminder and re-sends the invite |
+| `PATCH` | `/api/v1/interviews/{id}/status` | Interviewer | `COMPLETED` (with `score` 0–100 and `feedback`), `CANCELLED`, or `NO_SHOW` |
+| `GET` | `/api/v1/interviews/{id}/ics` | Owner seeker or job employer | Download an RFC 5545 calendar file (`text/calendar`) |
+
+#### Notifications (`notification/`)
+
+| Method | Endpoint | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/notifications/stream` | Authenticated | `text/event-stream` (events `connected`, `notification`; comment heartbeat every 25 s) |
+| `GET` | `/api/v1/notifications` | Authenticated | My notifications newest first (`unreadOnly=true`, pagination) |
+| `GET` | `/api/v1/notifications/unread-count` | Authenticated | `{ "unreadCount": 3 }` for the bell badge |
+| `PATCH` | `/api/v1/notifications/{id}/read` | Owner | Mark one notification as read (other users' IDs return `404`) |
+| `PATCH` | `/api/v1/notifications/{id}/unread` | Owner | Mark one notification as unread again |
+| `PATCH` | `/api/v1/notifications/read-all` | Authenticated | Mark all my notifications as read |
+
+### 7.2 Secure PDF Upload & Auto Skill Parser
+
+An upload is accepted only if all four checks pass, otherwise the API answers `400`/`413` before anything is written to disk:
+
+| Check | Rule | Error code |
+| :--- | :--- | :--- |
+| Size | `<= 5 MB` (Spring multipart limit + service check) | `413 FILE_TOO_LARGE` |
+| Extension | file name ends with `.pdf` | `400 INVALID_FILE_TYPE` |
+| MIME type | `application/pdf` | `400 INVALID_FILE_TYPE` |
+| Magic bytes | first 5 bytes are `%PDF-` (blocks renamed executables) | `400 INVALID_FILE_SIGNATURE` |
+
+The PDF is then parsed with Apache PDFBox 3 (`PDF_ENCRYPTED`, `PDF_TOO_LONG` > 30 pages, and `PDF_PARSE_FAILED` return `400`), stored under a random UUID name in `UPLOAD_DIR`, and the extracted text is saved in `resumes.parsed_text`. Each taxonomy skill is searched with a case-insensitive regular expression bounded by non-alphanumeric characters, so `Node.js` and `C#` match while `Java` does not match inside `JavaScript`. Names such as `HTML5 / CSS3` are split into aliases; aliases of 2 characters or fewer (`Go`) are matched case-sensitively.
+
+```json
+{
+  "success": true,
+  "message": "Resume uploaded and parsed successfully.",
+  "data": {
+    "resume": { "id": 51, "title": "Backend CV", "isDefault": true, "hasFile": true, "skills": [ { "skillId": 1, "name": "Java", "proficiencyLevel": 3, "yearsUsed": 0 } ] },
+    "detectedSkills": ["Docker", "Java", "MySQL", "Spring Boot"],
+    "newlyAddedSkills": ["Docker", "Java", "MySQL", "Spring Boot"]
+  }
+}
+```
+
+### 7.3 Weighted Match Score
+
+```text
+MatchScore = 100 x (0.60 x SkillMatch + 0.25 x ExpMatch + 0.15 x SalaryFit)     (0.00 .. 100.00)
+SkillMatch = sum(weight x 2 for matched REQUIRED, weight x 1 for matched PREFERRED) / same sum over all job skills
+ExpMatch   = min(1, resumeYears / minExperienceYears)      (1 when the job needs no experience)
+SalaryFit  = 1 if expectedSalary <= salaryMax, else max(0, 1 - (expected - max) / max)
+```
+
+`GET /api/v1/applications/match-preview` and the application detail return the breakdown:
+
+```json
+{ "score": 80.00, "skillMatch": 0.6667, "experienceMatch": 1.0, "salaryFit": 1.0,
+  "matchedSkills": ["Java"], "missingRequiredSkills": [] }
+```
+
+### 7.4 Application State Machine
+
+```text
+SUBMITTED -> REVIEWING -> SHORTLISTED -> INTERVIEW_SCHEDULED -> OFFERED -> HIRED
+any non-terminal state -> REJECTED   (employer)
+any non-terminal state -> WITHDRAWN  (owning job seeker only)
+INTERVIEW_SCHEDULED -> SHORTLISTED   (system, when the last scheduled interview is cancelled)
+```
+
+- `INTERVIEW_SCHEDULED` is entered only by booking an interview (`POST /api/v1/interviews`).
+- `HIRED`, `REJECTED`, and `WITHDRAWN` are final.
+- Every response includes `allowedNextStatuses` for the caller, so the UI shows only valid actions.
+- Illegal jumps return `409 INVALID_STATUS_TRANSITION`. The attempt is still written to `audit_logs` (`action = INVALID_TRANSITION`) in a separate `REQUIRES_NEW` transaction, so it survives the rollback.
+
+```json
+{ "success": false, "errorCode": "INVALID_STATUS_TRANSITION",
+  "message": "Cannot change application status from SUBMITTED to HIRED. Allowed next states: [REVIEWING, REJECTED, WITHDRAWN]." }
+```
+
+| Error | Status | When |
+| :--- | :--- | :--- |
+| `DUPLICATE_APPLICATION` | `409` | The seeker already applied to this job (`UNIQUE(job_id, seeker_id)`) |
+| `JOB_NOT_OPEN` / `JOB_EXPIRED` | `409` | Job is not `OPEN`, its company is deleted, or the deadline has passed |
+| `FORBIDDEN` | `403` | Employer does not own the job, or a seeker accesses another seeker's application |
+
+### 7.5 Interview Conflict Detection
+
+`POST /api/v1/interviews`
+
+```json
+{ "applicationId": 12, "scheduledStart": "2026-12-09T14:30:00", "scheduledEnd": "2026-12-09T15:30:00",
+  "mode": "ONLINE", "locationOrLink": "https://meet.google.com/jobfit-demo" }
+```
+
+Times are local wall-clock times in `APP_TIMEZONE` (default `Asia/Ho_Chi_Minh`). The rules are checked in this order:
+
+1. The caller is the employer who owns the job (`403`).
+2. The application is `SHORTLISTED` (first round) or `INTERVIEW_SCHEDULED` (next round). Otherwise `409 APPLICATION_NOT_SHORTLISTED`.
+3. The start is in the future (`400 INTERVIEW_IN_PAST`), the end is after the start (`400 INVALID_INTERVIEW_TIME`), the slot lasts 15 min to 8 h (`400 INVALID_INTERVIEW_DURATION`), and the start is at most 180 days ahead.
+4. The meeting details match the mode: `ONLINE` needs an `http(s)://` link, `PHONE` needs a phone number.
+5. The interviewer's and the candidate's user rows are locked (`SELECT ... FOR UPDATE`, in ascending ID order). This serializes concurrent bookings.
+6. Overlap test against `SCHEDULED` interviews of both the interviewer and the candidate: `existing_start < new_end AND existing_end > new_start`. Back-to-back slots are allowed.
+
+```json
+{ "success": false, "errorCode": "INTERVIEW_CONFLICT",
+  "message": "The interviewer already has an interview from 09/12/2026 14:00 to 15:00. Please choose another time." }
+```
+
+When the booking succeeds:
+
+- The application moves to `INTERVIEW_SCHEDULED`.
+- The candidate receives an SSE notification and an email with the `.ics` invite attached.
+- An audit entry is written.
+
+Cancelling the last scheduled round moves the application back to `SHORTLISTED`.
+
+### 7.6 `.ics` Export & 24h Reminder
+
+- **`.ics` files.** They follow RFC 5545: CRLF line endings, lines folded at 75 octets, escaped TEXT values, and UTC `DTSTART`/`DTEND`. The UID is stable (`interview-{id}@jobfit.vn`) and `SEQUENCE` increases on every reschedule. Each event has a 30-minute `VALARM`. Cancelled interviews use `METHOD:CANCEL`.
+- **24h reminder.** `InterviewReminderScheduler` runs hourly (`INTERVIEW_REMINDER_CRON`, default `0 0 * * * *`). It reminds both the candidate and the interviewer about every `SCHEDULED` interview that starts within the next 24 h, through SSE and email. It then sets `reminder_sent = 1`, so each interview is reminded only once.
+
+### 7.7 Real-Time Notifications (SSE) & Email
+
+- **Connecting.** `GET /api/v1/notifications/stream` needs the normal `Authorization: Bearer` header. The frontend reads it with `fetch()` streaming, so the JWT never appears in a URL. Each user may keep up to 5 connections, one per tab. A stream lasts 30 minutes, then the client reconnects.
+- **Event format.**
+
+  ```text
+  event: connected
+  data: {"unreadCount":3}
+
+  event: notification
+  data: {"id":42,"type":"APPLICATION_STATUS","title":"Application update: Java Developer","message":"Your application ... is now SHORTLISTED.","referenceType":"APPLICATION","referenceId":12,"read":false,"createdAt":"2026-12-08T17:05:00"}
+
+  :heartbeat
+  ```
+
+- **Commit safety.** Notifications are saved inside the business transaction. They are pushed over SSE and emailed only after that transaction commits, so a rolled-back change never notifies anyone.
+- **Email.** Emails are sent `@Async`. SMTP failures are logged and do not affect the API response. With `MAIL_ENABLED=false`, the server only logs the recipient and subject.
+- **Notification triggers:**
+  - A new application notifies the employer.
+  - Every status change notifies the seeker.
+  - A withdrawal notifies the employer.
+  - Interview scheduled, rescheduled, or cancelled notifies the candidate.
+  - The 24h reminder notifies both the candidate and the interviewer.

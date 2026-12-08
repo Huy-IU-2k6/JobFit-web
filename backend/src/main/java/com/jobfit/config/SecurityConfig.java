@@ -3,6 +3,7 @@ package com.jobfit.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobfit.auth.JwtAuthenticationFilter;
 import com.jobfit.common.ApiResponse;
+import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
@@ -87,6 +88,9 @@ public class SecurityConfig {
                         })
                 )
                 .authorizeHttpRequests(auth -> auth
+                        // SSE (SseEmitter) completes on an ASYNC re-dispatch that carries no JWT;
+                        // the original request was already authorized, so re-dispatches are allowed.
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(
                                 "/api/v1/auth/register",
