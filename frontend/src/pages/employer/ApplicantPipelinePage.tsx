@@ -46,6 +46,7 @@ export function ApplicantPipelinePage() {
   const [apps, setApps] = useState<PageResponse<Application> | null>(null);
   const [knownJobs, setKnownJobs] = useState<Map<number, string>>(new Map());
   const [ivPage, setIvPage] = useState(0);
+  const [ivSize, setIvSize] = useState<PageSizeOption>(10);
   const [interviews, setInterviews] = useState<PageResponse<Interview> | null>(null);
   const [upcomingOnly, setUpcomingOnly] = useState(true);
   const [rescheduling, setRescheduling] = useState<Interview | null>(null);
@@ -81,7 +82,7 @@ export function ApplicantPipelinePage() {
           upcoming: upcomingOnly,
           status: upcomingOnly ? 'SCHEDULED' : '',
           page: ivPage,
-          size: 10,
+          size: ivSize,
           sort: [upcomingOnly ? 'scheduledStart,asc' : 'scheduledStart,desc'],
         }),
       );
@@ -89,7 +90,7 @@ export function ApplicantPipelinePage() {
     } catch (err) {
       setError(parseApiError(err, 'Could not load interviews.').message);
     }
-  }, [upcomingOnly, ivPage]);
+  }, [upcomingOnly, ivPage, ivSize]);
 
   useEffect(() => {
     if (tab === 'applicants') void loadApps();
@@ -166,7 +167,15 @@ export function ApplicantPipelinePage() {
             </div>
             <div>
               <label htmlFor="pl-sort" className="label-field">Sort</label>
-              <select id="pl-sort" className="input-field" value={sort} onChange={(e) => setSort(e.target.value)}>
+              <select
+                id="pl-sort"
+                className="input-field"
+                value={sort}
+                onChange={(e) => {
+                  setSort(e.target.value);
+                  setPage(0);
+                }}
+              >
                 {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             </div>
@@ -300,13 +309,16 @@ export function ApplicantPipelinePage() {
               </div>
               <PaginationBar
                 page={interviews.page}
-                size={10}
+                size={ivSize}
                 totalElements={interviews.totalElements}
                 totalPages={interviews.totalPages}
                 from={interviews.from}
                 to={interviews.to}
                 onPageChange={setIvPage}
-                onSizeChange={() => setIvPage(0)}
+                onSizeChange={(next) => {
+                  setIvSize(next);
+                  setIvPage(0);
+                }}
               />
             </>
           )}
