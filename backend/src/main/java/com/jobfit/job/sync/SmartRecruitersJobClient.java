@@ -114,20 +114,8 @@ public class SmartRecruitersJobClient {
                 : "Software Engineering";
         String jobType = mapEmploymentType(summary.typeOfEmployment());
         String officialUrl = "https://jobs.smartrecruiters.com/" + companyId + "/" + summary.id();
-        String descriptionHtml = "";
-
-        PostingDetail detail = fetchPostingDetail(companyId, summary.id());
-        if (detail != null) {
-            if (detail.postingUrl() != null && !detail.postingUrl().isBlank()) {
-                officialUrl = detail.postingUrl().trim();
-            }
-            descriptionHtml = assembleDescriptionHtml(detail.jobAd());
-        }
-        if (descriptionHtml.isBlank()) {
-            descriptionHtml = "<p>" + companyName + " is hiring for " + summary.name()
-                    + " (" + department + ") in " + location + ".</p>";
-        }
-
+        String descriptionHtml = "<p>" + companyName + " is hiring for " + summary.name()
+                + " (" + department + ") in " + location + ".</p>";
         String workMode = resolveWorkMode(summary.location(), summary.name(), descriptionHtml);
 
         return new NormalizedExternalJob(
@@ -143,6 +131,48 @@ public class SmartRecruitersJobClient {
                 descriptionHtml,
                 officialUrl,
                 List.of(department)
+        );
+    }
+
+    /**
+     * Enriches a selected SmartRecruiters job with its full official HTML description sections
+     * and canonical posting URL right before persistence (avoids fetching details for skipped/filtered jobs).
+     */
+    public NormalizedExternalJob enrichPostingDetails(NormalizedExternalJob job) {
+        if (job == null || job.originalUrl() == null) {
+            return job;
+        }
+        String prefix = "https://jobs.smartrecruiters.com/";
+        if (!job.originalUrl().startsWith(prefix)) {
+            return job;
+        }
+        String rest = job.originalUrl().substring(prefix.length());
+        String[] parts = rest.split("/", 2);
+        if (parts.length != 2 || parts[0].isBlank() || parts[1].isBlank()) {
+            return job;
+        }
+        PostingDetail detail = fetchPostingDetail(parts[0], parts[1]);
+        if (detail == null) {
+            return job;
+        }
+        String updatedUrl = (detail.postingUrl() != null && !detail.postingUrl().isBlank())
+                ? detail.postingUrl().trim()
+                : job.originalUrl();
+        String richHtml = assembleDescriptionHtml(detail.jobAd());
+        String updatedHtml = richHtml.isBlank() ? job.descriptionHtml() : richHtml;
+        return new NormalizedExternalJob(
+                job.slug(),
+                job.sourceLabel(),
+                job.title(),
+                job.companyName(),
+                job.industry(),
+                job.location(),
+                job.workMode(),
+                job.jobType(),
+                job.salaryRaw(),
+                updatedHtml,
+                updatedUrl,
+                job.tags()
         );
     }
 

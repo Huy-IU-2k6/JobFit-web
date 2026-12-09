@@ -30,6 +30,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
@@ -77,7 +81,6 @@ public class ExternalJobSyncService {
         VIETNAM_SMARTRECRUITERS_COMPANIES.put("NielsenIQ", "NielsenIQ Vietnam");
 
         VIETNAM_ASHBY_COMPANIES.put("skymavis", "Sky Mavis");
-        VIETNAM_ASHBY_COMPANIES.put("bjak", "BJAK Vietnam");
         VIETNAM_ASHBY_COMPANIES.put("what3words", "what3words Vietnam");
 
         VIETNAM_GREENHOUSE_COMPANIES.put("axon", "Axon Vietnam");
@@ -152,6 +155,14 @@ public class ExternalJobSyncService {
             if (jobRepository.existsBySlug(slug)) {
                 skippedDuplicates++;
                 continue;
+            }
+
+            // Lazily enrich full SmartRecruiters descriptions only for newly imported jobs.
+            if (slug.startsWith("sr-")) {
+                NormalizedExternalJob enriched = smartRecruitersJobClient.enrichPostingDetails(ext);
+                if (enriched != null) {
+                    ext = enriched;
+                }
             }
 
             String cleanCompanyName = sanitizeAndTruncate(
@@ -282,10 +293,10 @@ public class ExternalJobSyncService {
             String locationFilter,
             int limit
     ) {
-        List<List<NormalizedExternalJob>> buckets = new ArrayList<>();
-        int providerAttempts = 0;
-        int providerFailures = 0;
-        ApiException lastError = null;
+        record ProviderTask(String label, Supplier<List<NormalizedExternalJob>> loader) {}
+        record ProviderOutcome(List<NormalizedExternalJob> jobs, ApiException error) {}
+
+        List<ProviderTask> tasks = new ArrayList<>();
 
         boolean includeVietnamBundle = "VIETNAM_COMPANIES".equals(source) || "ALL".equals(source);
         boolean includeSmartRecruiters = "SMARTRECRUITERS".equals(source) || includeVietnamBundle;
@@ -306,19 +317,12 @@ public class ExternalJobSyncService {
                     ? Math.min(30, limit * 2)
                     : Math.max(4, Math.min(8, limit));
             for (Map.Entry<String, String> entry : srCompanies.entrySet()) {
-                providerAttempts++;
-                try {
-                    List<NormalizedExternalJob> jobs = smartRecruitersJobClient.fetchCompanyJobs(
-                            entry.getKey(), entry.getValue(), countryCode, perCompany
-                    );
-                    if (!jobs.isEmpty()) {
-                        buckets.add(jobs);
-                    }
-                } catch (ApiException ex) {
-                    providerFailures++;
-                    lastError = ex;
-                    log.warn("Skipped SmartRecruiters company '{}': {}", entry.getKey(), ex.getMessage());
-                }
+                String id = entry.getKey();
+                String name = entry.getValue();
+                tasks.add(new ProviderTask(
+                        "SmartRecruiters '" + id + "'",
+                        () -> smartRecruitersJobClient.fetchCompanyJobs(id, name, countryCode, perCompany)
+                ));
             }
         }
 
@@ -330,20 +334,14 @@ public class ExternalJobSyncService {
                 ashbyBoards.putAll(VIETNAM_ASHBY_COMPANIES);
             }
             for (Map.Entry<String, String> entry : ashbyBoards.entrySet()) {
-                providerAttempts++;
-                try {
-                    List<NormalizedExternalJob> jobs = ashbyJobClient.fetchBoardJobs(entry.getKey(), entry.getValue());
-                    if ("VIETNAM_COMPANIES".equals(source)) {
-                        jobs = jobs.stream().filter(j -> matchesLocation(j, "Vietnam")).toList();
-                    }
-                    if (!jobs.isEmpty()) {
-                        buckets.add(jobs);
-                    }
-                } catch (ApiException ex) {
-                    providerFailures++;
-                    lastError = ex;
-                    log.warn("Skipped Ashby board '{}': {}", entry.getKey(), ex.getMessage());
-                }
+                String slug = entry.getKey();
+                String name = entry.getValue();
+                tasks.add(new ProviderTask("Ashby '" + slug + "'", () -> {
+                    List<NormalizedExternalJob> jobs = ashbyJobClient.fetchBoardJobs(slug, name);
+                    return "VIETNAM_COMPANIES".equals(source)
+                            ? jobs.stream().filter(j -> matchesLocation(j, "Vietnam")).toList()
+                            : jobs;
+                }));
             }
         }
 
@@ -359,43 +357,26 @@ public class ExternalJobSyncService {
             }
             int perBoardCap = Math.max(limit * 2, 25);
             for (Map.Entry<String, String> entry : ghBoards.entrySet()) {
-                providerAttempts++;
-                try {
-                    List<NormalizedExternalJob> jobs = greenhouseJobClient.fetchBoardJobs(entry.getKey(), entry.getValue());
+                String token = entry.getKey();
+                String name = entry.getValue();
+                tasks.add(new ProviderTask("Greenhouse '" + token + "'", () -> {
+                    List<NormalizedExternalJob> jobs = greenhouseJobClient.fetchBoardJobs(token, name);
                     if ("VIETNAM_COMPANIES".equals(source)) {
                         jobs = jobs.stream().filter(j -> matchesLocation(j, "Vietnam")).toList();
                     }
-                    List<NormalizedExternalJob> capped = jobs.stream().limit(perBoardCap).toList();
-                    if (!capped.isEmpty()) {
-                        buckets.add(capped);
-                    }
-                } catch (ApiException ex) {
-                    providerFailures++;
-                    lastError = ex;
-                    log.warn("Skipped Greenhouse board '{}': {}", entry.getKey(), ex.getMessage());
-                }
+                    return jobs.stream().limit(perBoardCap).toList();
+                }));
             }
         }
 
         if (includeArbeitnow) {
-            providerAttempts++;
-            try {
-                List<NormalizedExternalJob> jobs = arbeitnowJobClient.fetchJobs();
-                if (!jobs.isEmpty()) {
-                    buckets.add(jobs);
-                }
-            } catch (ApiException ex) {
-                providerFailures++;
-                lastError = ex;
-                log.warn("Skipped Arbeitnow feed: {}", ex.getMessage());
-            }
+            tasks.add(new ProviderTask("Arbeitnow", arbeitnowJobClient::fetchJobs));
         }
 
         if (includeRemotive) {
-            providerAttempts++;
-            try {
-                String apiCategory = "all".equals(category) ? null : category;
-                int fetchCount = Math.min(50, Math.max(limit * 2, 20));
+            String apiCategory = "all".equals(category) ? null : category;
+            int fetchCount = Math.min(50, Math.max(limit * 2, 20));
+            tasks.add(new ProviderTask("Remotive", () -> {
                 List<RemotiveJobRecord> remotiveJobs = remotiveJobClient.fetchJobs(apiCategory, fetchCount);
                 List<NormalizedExternalJob> normalized = new ArrayList<>();
                 for (RemotiveJobRecord r : remotiveJobs) {
@@ -418,17 +399,45 @@ public class ExternalJobSyncService {
                         ));
                     }
                 }
-                if (!normalized.isEmpty()) {
-                    buckets.add(normalized);
-                }
-            } catch (ApiException ex) {
-                providerFailures++;
-                lastError = ex;
-                log.warn("Skipped Remotive feed: {}", ex.getMessage());
-            }
+                return normalized;
+            }));
         }
 
-        if (providerAttempts > 0 && providerFailures == providerAttempts) {
+        if (tasks.isEmpty()) {
+            return List.of();
+        }
+
+        // Execute all provider calls in parallel so multi-company sync completes in a few seconds.
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(8, tasks.size()));
+        List<List<NormalizedExternalJob>> buckets = new ArrayList<>();
+        int providerFailures = 0;
+        ApiException lastError = null;
+        try {
+            List<CompletableFuture<ProviderOutcome>> futures = tasks.stream()
+                    .map(task -> CompletableFuture.supplyAsync(() -> {
+                        try {
+                            return new ProviderOutcome(task.loader().get(), null);
+                        } catch (ApiException ex) {
+                            log.warn("Skipped {} during sync: {}", task.label(), ex.getMessage());
+                            return new ProviderOutcome(List.of(), ex);
+                        }
+                    }, pool))
+                    .toList();
+
+            for (CompletableFuture<ProviderOutcome> future : futures) {
+                ProviderOutcome outcome = future.join();
+                if (outcome.error() != null) {
+                    providerFailures++;
+                    lastError = outcome.error();
+                } else if (outcome.jobs() != null && !outcome.jobs().isEmpty()) {
+                    buckets.add(outcome.jobs());
+                }
+            }
+        } finally {
+            pool.shutdown();
+        }
+
+        if (providerFailures == tasks.size()) {
             throw lastError != null
                     ? lastError
                     : new ApiException(
@@ -438,7 +447,6 @@ public class ExternalJobSyncService {
                     );
         }
 
-        // Round-robin interleave across companies so a single sync returns diverse employers.
         return interleaveRoundRobin(buckets);
     }
 

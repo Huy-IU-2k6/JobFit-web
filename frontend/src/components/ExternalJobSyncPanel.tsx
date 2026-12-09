@@ -16,7 +16,7 @@ const SOURCE_OPTIONS: { value: ExternalJobSource; label: string }[] = [
     label: 'Vietnam Companies (Grab, Bosch, KMS, SmartOSC, Axon, Sky Mavis, Endava, NielsenIQ)',
   },
   { value: 'SMARTRECRUITERS', label: 'SmartRecruiters Career Sites (Grab, Bosch, KMS, SmartOSC, Endava...)' },
-  { value: 'ASHBY', label: 'Ashby Career Sites (Sky Mavis, BJAK, what3words...)' },
+  { value: 'ASHBY', label: 'Ashby Career Sites (Sky Mavis, what3words...)' },
   { value: 'GREENHOUSE', label: 'Greenhouse Career Sites (Axon Vietnam, Cloudflare, Stripe, Datadog...)' },
   { value: 'ARBEITNOW', label: 'Arbeitnow Global (Onsite, Hybrid & Remote)' },
   { value: 'REMOTIVE', label: 'Remotive Global (Remote IT)' },
@@ -34,9 +34,8 @@ const SMARTRECRUITERS_PRESETS: { value: string; label: string }[] = [
 ];
 
 const ASHBY_PRESETS: { value: string; label: string }[] = [
-  { value: '', label: 'All Vietnam Ashby Companies (Sky Mavis, BJAK, what3words)' },
+  { value: '', label: 'All Vietnam Ashby Companies (Sky Mavis, what3words)' },
   { value: 'skymavis', label: 'Sky Mavis (Ho Chi Minh City)' },
-  { value: 'bjak', label: 'BJAK Vietnam (Remote / HCMC)' },
   { value: 'what3words', label: 'what3words Vietnam (HCMC)' },
 ];
 

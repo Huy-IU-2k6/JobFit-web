@@ -152,9 +152,9 @@ class ExternalJobSyncServiceTest {
         when(smartRecruitersJobClient.fetchCompanyJobs(eq("NielsenIQ"), any(), eq("vn"), anyInt()))
                 .thenReturn(List.of());
         when(ashbyJobClient.fetchBoardJobs(eq("skymavis"), any())).thenReturn(List.of(skyMavisJob));
-        when(ashbyJobClient.fetchBoardJobs(eq("bjak"), any())).thenReturn(List.of());
         when(ashbyJobClient.fetchBoardJobs(eq("what3words"), any())).thenReturn(List.of());
         when(greenhouseJobClient.fetchBoardJobs(eq("axon"), any())).thenReturn(List.of(axonJob, axonUsJob));
+        when(smartRecruitersJobClient.enrichPostingDetails(any())).thenAnswer(inv -> inv.getArgument(0));
 
         when(skillRepository.findAllByOrderByNameAsc()).thenReturn(List.of(javaSkill, reactSkill));
         when(jobRepository.existsBySlug(any())).thenReturn(false);

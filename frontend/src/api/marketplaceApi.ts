@@ -314,9 +314,13 @@ export const marketplaceApi = {
     return unwrap(res.data);
   },
 
-  // Admin External Public Job API Sync (Remotive)
+  // Admin External Public Job API Sync (Multi-source Vietnam & Global)
   async syncExternalJobs(payload: ExternalJobSyncPayload): Promise<ExternalJobSyncResult> {
-    const res = await axiosClient.post<ApiResponse<ExternalJobSyncResult>>('/admin/jobs/sync-external', payload);
+    const res = await axiosClient.post<ApiResponse<ExternalJobSyncResult>>(
+      '/admin/jobs/sync-external',
+      payload,
+      { timeout: 60_000 },
+    );
     return unwrap(res.data);
   },
 };
