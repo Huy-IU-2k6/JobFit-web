@@ -23,6 +23,7 @@ import {
   type SkillItem,
 } from '@/api/marketplaceApi';
 import { EmptyState } from '@/components/EmptyState';
+import { ExternalJobSyncPanel } from '@/components/ExternalJobSyncPanel';
 import { HighlightText } from '@/components/HighlightText';
 import { PaginationBar } from '@/components/PaginationBar';
 import { ApplyModal } from '@/components/pipeline/ApplyModal';
@@ -60,6 +61,7 @@ export function JobBoardPage() {
   const { user, isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const isJobSeeker = isAuthenticated && user?.role === 'JOB_SEEKER';
+  const isAdmin = isAuthenticated && user?.role === 'ADMIN';
 
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [jobs, setJobs] = useState<JobItem[]>([]);
@@ -250,6 +252,16 @@ export function JobBoardPage() {
           </Link>
         )}
       </div>
+
+      {/* Admin-only External Job API Sync Panel */}
+      {isAdmin && (
+        <ExternalJobSyncPanel
+          onSynced={() => {
+            setFilters((prev) => ({ ...prev, page: 0, sortBy: 'created_at', direction: 'desc' }));
+            void fetchJobs();
+          }}
+        />
+      )}
 
       {/* Search + 6 Filters Card */}
       <section aria-label="Job search filters" className="card space-y-4 p-4 sm:p-5">

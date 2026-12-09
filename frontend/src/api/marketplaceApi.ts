@@ -137,6 +137,31 @@ export interface JobSearchParams {
   direction?: 'asc' | 'desc';
 }
 
+export type ExternalJobCategory =
+  | 'software-dev'
+  | 'data'
+  | 'devops-sysadmin'
+  | 'qa'
+  | 'product'
+  | 'design'
+  | 'all';
+
+export interface ExternalJobSyncPayload {
+  category: ExternalJobCategory;
+  limit: number;
+}
+
+export interface ExternalJobSyncResult {
+  source: string;
+  category: string;
+  fetched: number;
+  imported: number;
+  skippedDuplicates: number;
+  companiesCreated: number;
+  skillsLinked: number;
+  importedJobs: JobItem[];
+}
+
 function unwrap<T>(payload: ApiResponse<T>): T {
   if (payload.data === undefined) {
     throw new Error(payload.message || 'Empty response payload.');
@@ -268,6 +293,12 @@ export const marketplaceApi = {
   },
   async moderateJob(jobId: number, action: 'APPROVE' | 'REJECT', reason?: string): Promise<JobItem> {
     const res = await axiosClient.patch<ApiResponse<JobItem>>(`/jobs/${jobId}/moderate`, { action, reason });
+    return unwrap(res.data);
+  },
+
+  // Admin External Public Job API Sync (Remotive)
+  async syncExternalJobs(payload: ExternalJobSyncPayload): Promise<ExternalJobSyncResult> {
+    const res = await axiosClient.post<ApiResponse<ExternalJobSyncResult>>('/admin/jobs/sync-external', payload);
     return unwrap(res.data);
   },
 };

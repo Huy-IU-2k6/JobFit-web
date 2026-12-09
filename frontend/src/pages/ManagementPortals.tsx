@@ -29,6 +29,7 @@ import {
 } from '@/api/marketplaceApi';
 import { ConfirmationModal } from '@/components/ConfirmationModal';
 import { EmptyState } from '@/components/EmptyState';
+import { ExternalJobSyncPanel } from '@/components/ExternalJobSyncPanel';
 import { SkeletonLoader } from '@/components/SkeletonLoader';
 import { parseApiError } from '@/utils/errorUtils';
 
@@ -1262,6 +1263,8 @@ export function AdminSkillsPage() {
           Maintain standardized technical and soft skills used by CV skill detection and job matching.
         </p>
       </div>
+
+      <ExternalJobSyncPanel />
 
       {/* Add / Edit Skill Form */}
       <form onSubmit={handleSubmit} className="card space-y-3 p-5">
