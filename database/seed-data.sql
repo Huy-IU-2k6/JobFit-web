@@ -124,7 +124,29 @@ INSERT INTO skills (id, name, category, description, created_by, updated_by) VAL
 (37, 'JUnit / Mockito', 'QA', 'Java unit and integration testing frameworks', 1, 1),
 (38, 'Agile / Scrum', 'SOFT_SKILL', 'Iterative sprint planning and cross-functional collaboration', 1, 1),
 (39, 'System Design', 'SOFT_SKILL', 'Distributed architecture, fault tolerance, and scalability', 1, 1),
-(40, 'Technical Communication', 'SOFT_SKILL', 'Clear written RFCs, code reviews, and stakeholder alignment', 1, 1);
+(40, 'Technical Communication', 'SOFT_SKILL', 'Clear written RFCs, code reviews, and stakeholder alignment', 1, 1),
+(41, 'C++', 'BACKEND', 'Systems, embedded, and high-performance C++ development', 1, 1),
+(42, 'C', 'BACKEND', 'Low-level systems and embedded C programming', 1, 1),
+(43, 'JavaScript', 'FRONTEND', 'Modern ES6+ client-side and full-stack JavaScript', 1, 1),
+(44, 'SQL', 'DATABASE', 'Structured Query Language for relational databases', 1, 1),
+(45, 'Git', 'DEVOPS', 'Distributed version control with Git, GitHub, and GitLab', 1, 1),
+(46, 'JSP / Servlets', 'BACKEND', 'Jakarta EE server-side web development', 1, 1),
+(47, 'Spring Security', 'BACKEND', 'Authentication, JWT, OAuth2, and RBAC in Spring', 1, 1),
+(48, 'Microservices', 'BACKEND', 'Distributed microservice architecture and resilience', 1, 1),
+(49, 'Embedded Systems', 'BACKEND', 'Firmware, RTOS, and embedded software engineering', 1, 1),
+(50, 'PHP', 'BACKEND', 'Server-side web engineering with PHP and Laravel', 1, 1),
+(51, 'Rust', 'BACKEND', 'Memory-safe systems and high-throughput backend development', 1, 1),
+(52, 'Express.js', 'BACKEND', 'Minimalist Node.js web application framework', 1, 1),
+(53, 'Angular', 'FRONTEND', 'Enterprise TypeScript single-page application framework', 1, 1),
+(54, 'Azure', 'DEVOPS', 'Microsoft Azure cloud infrastructure and DevOps', 1, 1),
+(55, 'Google Cloud (GCP)', 'DEVOPS', 'Google Cloud Platform compute, storage, and GKE', 1, 1),
+(56, 'GitHub Actions', 'DEVOPS', 'Automated CI/CD workflows on GitHub', 1, 1),
+(57, 'Android', 'MOBILE', 'Native Android SDK and mobile app architecture', 1, 1),
+(58, 'iOS', 'MOBILE', 'Native iOS SDK and mobile application engineering', 1, 1),
+(59, 'Power BI / Tableau', 'DATA', 'Business intelligence visualization and reporting', 1, 1),
+(60, 'API Testing (Postman)', 'QA', 'Automated REST API test suites and contract testing', 1, 1),
+(61, 'Object-Oriented Programming', 'SOFT_SKILL', 'SOLID principles, design patterns, and OOP fundamentals', 1, 1),
+(62, 'Data Structures & Algorithms', 'SOFT_SKILL', 'Algorithmic problem solving, complexity, and data structures', 1, 1);
 
 -- 3. COMPANIES (25 records)
 INSERT INTO companies (id, employer_id, name, tax_code, industry, company_size, location, website, description, verification_status, is_deleted, created_by, updated_by) VALUES

@@ -6,7 +6,11 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.pdfbox.Loader;
@@ -16,13 +20,13 @@ import org.springframework.stereotype.Service;
 
 /**
  * Apache PDFBox based resume parser: extracts plain text from a PDF and detects known skills from the
- * {@code skills} taxonomy using case-insensitive, word-boundary regular expressions.
+ * {@code skills} taxonomy using synonym-aware, boundary-safe regular expressions.
  *
  * <p>Skill names containing space-separated alternatives (e.g. {@code "HTML5 / CSS3"}, {@code "C# / .NET"}) are split into
- * aliases. Boundaries are defined as "not a letter or digit" instead of {@code \b} so names ending in symbols
- * ({@code C#}, {@code Node.js}) still match, while {@code Java} does not match inside {@code JavaScript}.
- * Very short aliases (2 characters or fewer, e.g. {@code Go}) are matched case-sensitively to avoid
- * false positives on ordinary words.
+ * aliases alongside common technical synonyms and plurals ({@code REST APIs}, {@code C/C++}, {@code OOP}, {@code GitHub}).
+ * Boundaries prevent partial false positives ({@code Java} never matches {@code JavaScript}; {@code C} never matches
+ * {@code C++} or {@code C#}). Very short aliases (2 characters or fewer, e.g. {@code Go}, {@code C}) are matched
+ * case-sensitively to avoid matching ordinary English words.
  */
 @Slf4j
 @Service
@@ -31,6 +35,29 @@ public class PdfParserService {
     static final int MAX_PAGES = 30;
     static final int MAX_TEXT_LENGTH = 200_000;
     private static final int SHORT_ALIAS_LENGTH = 2;
+
+    private static final Map<String, List<String>> SKILL_SYNONYMS = Map.ofEntries(
+            Map.entry("rest api", List.of("REST API", "REST APIs", "RESTful API", "RESTful APIs", "RESTful")),
+            Map.entry("c++", List.of("C++", "C/C++", "CPP")),
+            Map.entry("c", List.of("C", "C/C++")),
+            Map.entry("javascript", List.of("JavaScript", "ECMAScript", "ES6")),
+            Map.entry("git", List.of("Git", "GitHub", "GitLab")),
+            Map.entry("html5 / css3", List.of("HTML5", "CSS3", "HTML", "CSS")),
+            Map.entry("jsp / servlets", List.of("JSP", "Servlet", "Servlets", "Jakarta Servlet")),
+            Map.entry("object-oriented programming", List.of("Object-Oriented Programming", "OOP")),
+            Map.entry("data structures & algorithms", List.of("Data Structures & Algorithms", "Data Structures", "Algorithms", "DSA")),
+            Map.entry("embedded systems", List.of("Embedded Systems", "Embedded", "Firmware", "RTOS")),
+            Map.entry("microservices", List.of("Microservices", "Microservice")),
+            Map.entry("google cloud (gcp)", List.of("Google Cloud", "GCP")),
+            Map.entry("api testing (postman)", List.of("Postman", "API Testing")),
+            Map.entry("power bi / tableau", List.of("Power BI", "Tableau")),
+            Map.entry("node.js", List.of("Node.js", "NodeJS")),
+            Map.entry("vue.js", List.of("Vue.js", "VueJS")),
+            Map.entry("next.js", List.of("Next.js", "NextJS")),
+            Map.entry("express.js", List.of("Express.js", "ExpressJS")),
+            Map.entry("react", List.of("React", "React.js", "ReactJS")),
+            Map.entry("spring boot", List.of("Spring Boot", "SpringBoot"))
+    );
 
     /**
      * Extracts normalized plain text from PDF bytes.
@@ -56,9 +83,9 @@ public class PdfParserService {
     }
 
     /**
-     * Detects which taxonomy skills appear in the text.
+     * Detects which taxonomy skills appear in the text (used for both PDF resumes and job descriptions).
      *
-     * @param text   extracted resume text
+     * @param text   extracted plain text
      * @param skills candidate skills (usually the full taxonomy)
      * @return detected skills in taxonomy order, without duplicates
      */
@@ -76,17 +103,26 @@ public class PdfParserService {
     }
 
     static List<String> aliases(String skillName) {
-        if (skillName == null) {
+        if (skillName == null || skillName.isBlank()) {
             return List.of();
         }
-        return Arrays.stream(skillName.split("\\s+/\\s+"))
+        Set<String> resolved = new LinkedHashSet<>();
+        Arrays.stream(skillName.split("\\s+/\\s+"))
                 .map(String::trim)
                 .filter(alias -> !alias.isEmpty())
-                .toList();
+                .forEach(resolved::add);
+
+        List<String> extra = SKILL_SYNONYMS.get(skillName.trim().toLowerCase(Locale.ROOT));
+        if (extra != null) {
+            resolved.addAll(extra);
+        }
+        return List.copyOf(resolved);
     }
 
     static Pattern buildPattern(String alias) {
-        String regex = "(?<![\\p{L}\\p{N}])" + Pattern.quote(alias) + "(?![\\p{L}\\p{N}])";
+        boolean endsWithSymbol = alias.endsWith("+") || alias.endsWith("#");
+        String trailingBoundary = endsWithSymbol ? "(?![\\p{L}\\p{N}])" : "(?![\\p{L}\\p{N}+#])";
+        String regex = "(?<![\\p{L}\\p{N}])" + Pattern.quote(alias) + trailingBoundary;
         int flags = alias.length() <= SHORT_ALIAS_LENGTH ? 0 : Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
         return Pattern.compile(regex, flags);
     }

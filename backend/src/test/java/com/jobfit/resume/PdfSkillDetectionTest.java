@@ -62,7 +62,46 @@ class PdfSkillDetectionTest {
     @Test
     @DisplayName("Text normalization collapses whitespace and blank lines")
     void normalizesText() {
-        assertThat(PdfParserService.normalize("Java\t\t Spring \r\n\n\n\nMySQL  8 "))
+        assertThat(PdfParserService.normalize("Java\t\t Spring \r\n\n\n\nMySQL\u00A0 8 "))
                 .isEqualTo("Java Spring\n\nMySQL 8");
+    }
+
+    @Test
+    @DisplayName("Detects C++, JavaScript, REST APIs, SQL, Git, JSP, OOP, and DSA accurately from student CVs")
+    void detectsExpandedStudentCvSkillsWithoutFalsePositives() {
+        List<Skill> expanded = List.of(
+                skill(1, "Java"),
+                skill(2, "Spring Boot"),
+                skill(4, "Python"),
+                skill(7, "REST API"),
+                skill(15, "MySQL"),
+                skill(41, "C++"),
+                skill(42, "C"),
+                skill(43, "JavaScript"),
+                skill(44, "SQL"),
+                skill(45, "Git"),
+                skill(46, "JSP / Servlets"),
+                skill(61, "Object-Oriented Programming"),
+                skill(62, "Data Structures & Algorithms")
+        );
+
+        String studentCv = """
+                TECHNICAL SKILLS
+                - Programming Languages: C++, Java, Python, JavaScript
+                - Backend Development: Java Spring Boot, JSP, REST APIs
+                - Databases: MySQL, SQL
+                - Tools: Git, GitHub, Visual Studio Code, IntelliJ IDEA
+                - Core Concepts: Object-Oriented Programming, Data Structures, Algorithms
+                """;
+
+        List<String> matched = parser.detectSkills(studentCv, expanded).stream().map(Skill::getName).toList();
+
+        assertThat(matched).containsExactlyInAnyOrder(
+                "Java", "Spring Boot", "Python", "REST API", "MySQL",
+                "C++", "JavaScript", "SQL", "Git", "JSP / Servlets",
+                "Object-Oriented Programming", "Data Structures & Algorithms"
+        );
+        // C++ alone must not falsely trigger standalone C.
+        assertThat(matched).doesNotContain("C");
     }
 }
