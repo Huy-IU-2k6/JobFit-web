@@ -188,7 +188,7 @@ public class JobService {
             }
         }
 
-        record ScoredJob(Job job, MatchResult match, int affinityHits) {}
+        record ScoredJob(Job job, MatchResult match, boolean hasDeclaredSkills, int affinityHits) {}
 
         return openJobs.stream()
                 .filter(job -> !appliedJobIds.contains(job.getId()))
@@ -196,13 +196,16 @@ public class JobService {
                     MatchResult match = primaryResume != null
                             ? computeMatch(job, primaryResume)
                             : jobMatchService.calculate(job, Set.of(), 0, null);
+                    boolean hasSkills = job.getSkills() != null && !job.getSkills().isEmpty();
                     int affinity = (int) job.getSkills().stream()
                             .filter(js -> js.getSkill() != null && savedAffinitySkillIds.contains(js.getSkill().getId()))
                             .count();
-                    return new ScoredJob(job, match, affinity);
+                    return new ScoredJob(job, match, hasSkills, affinity);
                 })
                 .sorted(Comparator
-                        .comparing((ScoredJob s) -> s.match().score(), Comparator.reverseOrder())
+                        // Prioritize jobs with declared skill requirements over un-tagged roles that default to 100%.
+                        .comparing(ScoredJob::hasDeclaredSkills, Comparator.reverseOrder())
+                        .thenComparing((ScoredJob s) -> s.match().score(), Comparator.reverseOrder())
                         .thenComparing(Comparator.comparingInt(ScoredJob::affinityHits).reversed())
                         .thenComparing(s -> s.job().getCreatedAt(), Comparator.nullsLast(Comparator.reverseOrder())))
                 .limit(RECOMMENDATION_LIMIT)

@@ -164,20 +164,27 @@ class JobServiceAndCrudTest {
                 .skills(List.of(JobSkill.builder().skill(javaSkill).requirementType(RequirementType.REQUIRED).weight(5).build()))
                 .build();
 
+        Job untaggedJob = Job.builder()
+                .id(103L).company(company).title("General Hardware Intern").status(JobStatus.OPEN)
+                .salaryMin(BigDecimal.ZERO).salaryMax(BigDecimal.ZERO)
+                .minExperienceYears(0).deadline(LocalDate.of(2027, 2, 1))
+                .skills(List.of())
+                .build();
+
         Resume resume = Resume.builder()
                 .id(10L).seekerId(50L).yearsOfExperience(3).expectedSalary(BigDecimal.valueOf(2000))
                 .skills(List.of(ResumeSkill.builder().skill(javaSkill).build()))
                 .build();
 
         when(jobRepository.findOpenJobsForRecommendation(LocalDate.of(2026, 12, 9)))
-                .thenReturn(List.of(weakMatch, alreadyApplied, strongMatch));
+                .thenReturn(List.of(untaggedJob, weakMatch, alreadyApplied, strongMatch));
         when(applicationRepository.findAppliedJobIdsBySeekerId(50L)).thenReturn(Set.of(102L));
         when(savedJobRepository.findSavedJobIdsBySeekerId(50L)).thenReturn(Set.of());
         when(resumeRepository.findActiveBySeekerId(50L)).thenReturn(List.of(resume));
 
         List<JobResponse> recommended = jobService.recommendJobs(50L);
 
-        assertThat(recommended).extracting(JobResponse::id).containsExactly(100L, 101L);
+        assertThat(recommended).extracting(JobResponse::id).containsExactly(100L, 101L, 103L);
         assertThat(recommended.get(0).matchScore()).isGreaterThan(recommended.get(1).matchScore());
     }
 
