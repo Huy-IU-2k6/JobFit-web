@@ -73,6 +73,16 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     boolean existsBySlugAndIdNot(String slug, Long id);
 
     /**
+     * Loads active jobs synced from external career portals so newly added taxonomy skills
+     * can be linked automatically without resetting existing database data.
+     */
+    @EntityGraph(attributePaths = {"skills", "skills.skill"})
+    @Query("SELECT DISTINCT j FROM Job j WHERE j.deleted = false AND ("
+            + "j.slug LIKE 'sr-%' OR j.slug LIKE 'gh-%' OR j.slug LIKE 'ashby-%' "
+            + "OR j.slug LIKE 'an-%' OR j.slug LIKE 'remotive-%')")
+    List<Job> findAllActiveExternalJobs();
+
+    /**
      * Public Job Board search powered by MySQL 8.0 {@code FULLTEXT INDEX idx_jobs_fulltext}
      * with 6 optional criteria filters. Returns paginated IDs so callers can batch-fetch
      * {@code company} and {@code skills} via {@link #findAllWithDetailsByIdIn} without N+1 queries.

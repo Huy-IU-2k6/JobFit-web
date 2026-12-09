@@ -1,6 +1,14 @@
 package com.jobfit.skill;
 
+import com.jobfit.job.Job;
+import com.jobfit.job.JobRepository;
+import com.jobfit.job.JobSkill;
+import com.jobfit.job.JobSkillId;
+import com.jobfit.job.RequirementType;
+import com.jobfit.resume.PdfParserService;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -12,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Idempotently ensures core IT skills (such as C++, C, JavaScript, SQL, Git, OOP, DSA,
  * Embedded Systems, Spring Security, Microservices) exist in the {@code skills} taxonomy
- * on application startup without requiring a full database reset.
+ * on application startup and backfills newly added skills onto already-synced external jobs.
  *
  * <p>Uses {@link ObjectProvider} rather than {@code @ConditionalOnBean} so the bean is always
  * registered in production (where JPA repositories are created after component scanning) while
@@ -22,6 +30,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 @RequiredArgsConstructor
 public class SkillTaxonomySeeder implements ApplicationRunner {
+
+    private static final int MAX_SKILLS_PER_JOB = 6;
 
     private record SeedSkill(String name, SkillCategory category, String description) {}
 
@@ -51,6 +61,8 @@ public class SkillTaxonomySeeder implements ApplicationRunner {
     );
 
     private final ObjectProvider<SkillRepository> skillRepositoryProvider;
+    private final ObjectProvider<JobRepository> jobRepositoryProvider;
+    private final ObjectProvider<PdfParserService> pdfParserServiceProvider;
 
     @Override
     @Transactional
@@ -72,6 +84,85 @@ public class SkillTaxonomySeeder implements ApplicationRunner {
         }
         if (added > 0) {
             log.info("SkillTaxonomySeeder added {} supplemental IT skills to taxonomy", added);
+        }
+
+        backfillExternalJobSkills(skillRepository);
+    }
+
+    private void backfillExternalJobSkills(SkillRepository skillRepository) {
+        JobRepository jobRepository = jobRepositoryProvider.getIfAvailable();
+        PdfParserService parser = pdfParserServiceProvider.getIfAvailable();
+        if (jobRepository == null || parser == null) {
+            return;
+        }
+
+        List<Job> externalJobs = jobRepository.findAllActiveExternalJobs();
+        if (externalJobs.isEmpty()) {
+            return;
+        }
+
+        List<Skill> catalog = skillRepository.findAllByOrderByNameAsc();
+        int enrichedJobs = 0;
+        int addedLinks = 0;
+
+        for (Job job : externalJobs) {
+            if (job.getSkills().size() >= MAX_SKILLS_PER_JOB) {
+                continue;
+            }
+            Set<Long> existingSkillIds = new HashSet<>();
+            for (JobSkill js : job.getSkills()) {
+                if (js.getSkill() != null) {
+                    existingSkillIds.add(js.getSkill().getId());
+                }
+            }
+
+            List<Skill> titleMatches = parser.detectSkills(job.getTitle(), catalog);
+            List<Skill> bodyMatches = parser.detectSkills(job.getDescription(), catalog);
+            boolean modified = false;
+
+            for (Skill skill : titleMatches) {
+                if (job.getSkills().size() >= MAX_SKILLS_PER_JOB) {
+                    break;
+                }
+                if (existingSkillIds.add(skill.getId())) {
+                    job.getSkills().add(JobSkill.builder()
+                            .id(new JobSkillId(job.getId(), skill.getId()))
+                            .job(job)
+                            .skill(skill)
+                            .requirementType(RequirementType.REQUIRED)
+                            .weight(4)
+                            .build());
+                    modified = true;
+                    addedLinks++;
+                }
+            }
+
+            for (Skill skill : bodyMatches) {
+                if (job.getSkills().size() >= MAX_SKILLS_PER_JOB) {
+                    break;
+                }
+                if (existingSkillIds.add(skill.getId())) {
+                    job.getSkills().add(JobSkill.builder()
+                            .id(new JobSkillId(job.getId(), skill.getId()))
+                            .job(job)
+                            .skill(skill)
+                            .requirementType(RequirementType.PREFERRED)
+                            .weight(2)
+                            .build());
+                    modified = true;
+                    addedLinks++;
+                }
+            }
+
+            if (modified) {
+                jobRepository.save(job);
+                enrichedJobs++;
+            }
+        }
+
+        if (enrichedJobs > 0) {
+            log.info("SkillTaxonomySeeder enriched {} existing synced jobs with {} newly matched skills",
+                    enrichedJobs, addedLinks);
         }
     }
 }
