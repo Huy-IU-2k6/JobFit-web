@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
   marketplaceApi,
@@ -33,6 +33,10 @@ import { useAuth } from '@/context/AuthContext';
 import type { PageSizeOption } from '@/types';
 import { parseApiError } from '@/utils/errorUtils';
 
+const JOB_BOARD_SEARCH_STORAGE_KEY = 'jobfit_job_board_query';
+const ALLOWED_PAGE_SIZES: readonly PageSizeOption[] = [10, 20, 50, 100];
+const ALLOWED_SORT_FIELDS = ['created_at', 'salaryMax', 'deadline', 'title'] as const;
+
 const INITIAL_FILTERS: JobSearchParams = {
   q: '',
   workMode: '',
@@ -46,6 +50,77 @@ const INITIAL_FILTERS: JobSearchParams = {
   sortBy: 'created_at',
   direction: 'desc',
 };
+
+function parseOptionalNumber(raw: string | null): number | undefined {
+  if (raw === null || raw.trim() === '') return undefined;
+  const parsed = Number(raw);
+  return Number.isNaN(parsed) ? undefined : parsed;
+}
+
+function parseFiltersFromSearchParams(params: URLSearchParams): JobSearchParams {
+  const rawSize = Number(params.get('size'));
+  const size: PageSizeOption = ALLOWED_PAGE_SIZES.includes(rawSize as PageSizeOption)
+    ? (rawSize as PageSizeOption)
+    : 10;
+  const rawPage = Number(params.get('page'));
+  const page = Number.isInteger(rawPage) && rawPage >= 0 ? rawPage : 0;
+  const rawSortBy = params.get('sortBy');
+  const sortBy = (ALLOWED_SORT_FIELDS as readonly string[]).includes(rawSortBy ?? '')
+    ? (rawSortBy as JobSearchParams['sortBy'])
+    : 'created_at';
+  const direction: 'asc' | 'desc' = params.get('direction') === 'asc' ? 'asc' : 'desc';
+
+  return {
+    q: params.get('q') ?? '',
+    workMode: params.get('workMode') ?? '',
+    jobType: params.get('jobType') ?? '',
+    location: params.get('location') ?? '',
+    minSalary: parseOptionalNumber(params.get('minSalary')),
+    maxExp: parseOptionalNumber(params.get('maxExp')),
+    skillId: parseOptionalNumber(params.get('skillId')),
+    page,
+    size,
+    sortBy,
+    direction,
+  };
+}
+
+function serializeFiltersToSearchParams(filters: JobSearchParams): URLSearchParams {
+  const params = new URLSearchParams();
+  if (filters.q?.trim()) params.set('q', filters.q.trim());
+  if (filters.workMode) params.set('workMode', filters.workMode);
+  if (filters.jobType) params.set('jobType', filters.jobType);
+  if (filters.location?.trim()) params.set('location', filters.location.trim());
+  if (filters.minSalary !== undefined && !Number.isNaN(filters.minSalary)) {
+    params.set('minSalary', String(filters.minSalary));
+  }
+  if (filters.maxExp !== undefined && !Number.isNaN(filters.maxExp)) {
+    params.set('maxExp', String(filters.maxExp));
+  }
+  if (filters.skillId !== undefined && !Number.isNaN(filters.skillId)) {
+    params.set('skillId', String(filters.skillId));
+  }
+  if ((filters.page ?? 0) > 0) params.set('page', String(filters.page));
+  if ((filters.size ?? 10) !== 10) params.set('size', String(filters.size));
+  if ((filters.sortBy ?? 'created_at') !== 'created_at') params.set('sortBy', filters.sortBy ?? 'created_at');
+  if ((filters.direction ?? 'desc') !== 'desc') params.set('direction', filters.direction ?? 'desc');
+  return params;
+}
+
+function loadInitialFilters(urlParams: URLSearchParams): JobSearchParams {
+  if (urlParams.toString().length > 0) {
+    return parseFiltersFromSearchParams(urlParams);
+  }
+  try {
+    const stored = sessionStorage.getItem(JOB_BOARD_SEARCH_STORAGE_KEY);
+    if (stored) {
+      return parseFiltersFromSearchParams(new URLSearchParams(stored));
+    }
+  } catch {
+    // Ignore storage access errors in restricted browser modes.
+  }
+  return INITIAL_FILTERS;
+}
 
 function formatSalary(min: number, max: number): string {
   const fmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -61,6 +136,7 @@ function formatSalary(min: number, max: number): string {
 export function JobBoardPage() {
   const { user, isAuthenticated } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isJobSeeker = isAuthenticated && user?.role === 'JOB_SEEKER';
   const isAdmin = isAuthenticated && user?.role === 'ADMIN';
 
@@ -73,8 +149,8 @@ export function JobBoardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [filters, setFilters] = useState<JobSearchParams>(INITIAL_FILTERS);
-  const [keywordInput, setKeywordInput] = useState('');
+  const [filters, setFilters] = useState<JobSearchParams>(() => loadInitialFilters(searchParams));
+  const [keywordInput, setKeywordInput] = useState<string>(() => loadInitialFilters(searchParams).q ?? '');
 
   const [savedSearchName, setSavedSearchName] = useState('');
   const [savedSearches, setSavedSearches] = useState<SavedSearchItem[]>([]);
@@ -85,6 +161,24 @@ export function JobBoardPage() {
     title: string;
     companyName?: string;
   } | null>(null);
+
+  // Sync active filters to URL search params and sessionStorage so Back navigation restores them.
+  useEffect(() => {
+    const serialized = serializeFiltersToSearchParams(filters);
+    const nextQuery = serialized.toString();
+    if (nextQuery !== searchParams.toString()) {
+      setSearchParams(serialized, { replace: true });
+    }
+    try {
+      if (nextQuery) {
+        sessionStorage.setItem(JOB_BOARD_SEARCH_STORAGE_KEY, nextQuery);
+      } else {
+        sessionStorage.removeItem(JOB_BOARD_SEARCH_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage write errors in private browsing contexts.
+    }
+  }, [filters, searchParams, setSearchParams]);
 
   // Debounce keyword search to avoid excessive API calls while typing.
   useEffect(() => {
@@ -155,6 +249,12 @@ export function JobBoardPage() {
   const handleResetFilters = () => {
     setKeywordInput('');
     setFilters(INITIAL_FILTERS);
+    setSearchParams(new URLSearchParams(), { replace: true });
+    try {
+      sessionStorage.removeItem(JOB_BOARD_SEARCH_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
   };
 
   const handleSaveSearch = async () => {
@@ -526,6 +626,7 @@ export function JobBoardPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <Link
                       to={`/jobs/${job.id}`}
+                      state={{ fromSearch: searchParams.toString() }}
                       className="text-lg font-bold text-brand-800 hover:text-brand-600 hover:underline"
                     >
                       <HighlightText text={job.title} query={activeQuery} />

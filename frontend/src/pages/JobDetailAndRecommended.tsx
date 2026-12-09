@@ -12,7 +12,7 @@ import {
   MapPin,
   Sparkles,
 } from 'lucide-react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { marketplaceApi, type JobItem } from '@/api/marketplaceApi';
 import { EmptyState } from '@/components/EmptyState';
@@ -59,7 +59,22 @@ export function JobDetailPage() {
   const { id } = useParams();
   const { user, isAuthenticated } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const isJobSeeker = isAuthenticated && user?.role === 'JOB_SEEKER';
+
+  const backToJobsUrl = (() => {
+    const state = location.state as { fromSearch?: string } | null;
+    if (state?.fromSearch) {
+      return `/jobs?${state.fromSearch}`;
+    }
+    try {
+      const stored = sessionStorage.getItem('jobfit_job_board_query');
+      if (stored) return `/jobs?${stored}`;
+    } catch {
+      // Ignore storage access errors.
+    }
+    return '/jobs';
+  })();
 
   const [job, setJob] = useState<JobItem | null>(null);
   const [loading, setLoading] = useState(true);
@@ -122,7 +137,7 @@ export function JobDetailPage() {
         title="Job Not Found"
         description={error ?? 'This job posting is no longer available.'}
         action={
-          <Link to="/jobs" className="btn-primary">
+          <Link to={backToJobsUrl} className="btn-primary">
             Back to Job Board
           </Link>
         }
@@ -133,7 +148,7 @@ export function JobDetailPage() {
   return (
     <div className="space-y-5">
       <Link
-        to="/jobs"
+        to={backToJobsUrl}
         className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 hover:underline"
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
