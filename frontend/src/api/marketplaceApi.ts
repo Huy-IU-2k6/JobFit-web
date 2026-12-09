@@ -139,6 +139,8 @@ export interface JobSearchParams {
   direction?: 'asc' | 'desc';
 }
 
+export type ExternalJobSource = 'ALL' | 'GREENHOUSE' | 'ARBEITNOW' | 'REMOTIVE';
+
 export type ExternalJobCategory =
   | 'software-dev'
   | 'data'
@@ -149,14 +151,21 @@ export type ExternalJobCategory =
   | 'all';
 
 export interface ExternalJobSyncPayload {
-  category: ExternalJobCategory;
+  source: ExternalJobSource;
+  companyBoard?: string;
+  category?: ExternalJobCategory;
+  location?: string;
+  workMode?: '' | WorkMode;
   limit: number;
 }
 
 export interface ExternalJobSyncResult {
   source: string;
   category: string;
+  locationFilter?: string | null;
+  workModeFilter?: string | null;
   fetched: number;
+  matchedFilters: number;
   imported: number;
   skippedDuplicates: number;
   companiesCreated: number;
