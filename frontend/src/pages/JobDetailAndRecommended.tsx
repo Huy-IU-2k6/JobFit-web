@@ -22,6 +22,28 @@ import { SkeletonLoader } from '@/components/SkeletonLoader';
 import { useAuth } from '@/context/AuthContext';
 import { parseApiError } from '@/utils/errorUtils';
 
+const URL_REGEX = /(https?:\/\/[^\s)]+)/g;
+
+function renderTextWithLinks(text: string) {
+  const parts = text.split(URL_REGEX);
+  return parts.map((part, index) => {
+    if (part.startsWith('https://') || part.startsWith('http://')) {
+      return (
+        <a
+          key={`${part}-${index}`}
+          href={part}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="break-all font-medium text-brand-700 underline hover:text-brand-900"
+        >
+          {part}
+        </a>
+      );
+    }
+    return <span key={index}>{part}</span>;
+  });
+}
+
 function formatSalary(min: number, max: number): string {
   const fmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
   if (min === 0 && max === 0) return 'Negotiable';
@@ -236,28 +258,8 @@ export function JobDetailPage() {
         <section className="space-y-3">
           <h2 className="text-base font-semibold text-slate-900">Job Description</h2>
           <div className="whitespace-pre-line text-sm leading-relaxed text-slate-700">
-            {job.externalUrl
-              ? job.description.replace(/\n\nSource:\s*[^\n]+$/, '')
-              : job.description}
+            {renderTextWithLinks(job.description)}
           </div>
-
-          {job.externalUrl && (
-            <div className="flex flex-col gap-2 rounded-xl border border-brand-200 bg-brand-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="text-xs text-slate-700 sm:text-sm">
-                <p className="font-semibold text-brand-900">Verified Live Listing Source</p>
-                <p className="mt-0.5 break-all text-xs text-slate-600">{job.externalUrl}</p>
-              </div>
-              <a
-                href={job.externalUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-primary shrink-0 py-2 text-xs"
-              >
-                <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                Verify on Source Site
-              </a>
-            </div>
-          )}
         </section>
       </div>
 
