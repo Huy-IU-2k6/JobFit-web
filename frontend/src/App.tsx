@@ -14,13 +14,20 @@ import { MyInterviewsPage } from '@/pages/candidate/MyInterviewsPage';
 import { ResumeManagerPage } from '@/pages/candidate/ResumeManagerPage';
 import { ApplicantPipelinePage } from '@/pages/employer/ApplicantPipelinePage';
 import { HomeRedirect } from '@/pages/HomeRedirect';
+import { JobBoardPage } from '@/pages/JobBoardPage';
+import { JobDetailPage, RecommendedJobsPage } from '@/pages/JobDetailAndRecommended';
+import {
+  AdminSkillsPage,
+  EmployerCompanyPage,
+  EmployerJobsPage,
+  StaffModerationPage,
+} from '@/pages/ManagementPortals';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { NotificationsPage } from '@/pages/notifications/NotificationsPage';
-import { TeammateModulePage } from '@/pages/TeammateModulePage';
 
 /**
  * Root JobFit application defining AuthProvider, public auth views,
- * RBAC-protected portals for all 4 roles, and modular teammate route slots.
+ * public Job Board & detail routes, and RBAC-protected portals for all 4 roles.
  */
 export function App() {
   return (
@@ -36,23 +43,9 @@ export function App() {
           <Route element={<AppLayout />}>
             <Route path="/" element={<HomeRedirect />} />
 
-            {/* Public Job Board Placeholder (Giáp Đăng Khoa) */}
-            <Route
-              path="/jobs"
-              element={
-                <TeammateModulePage
-                  title="Public Job Board & Fulltext Search"
-                  ownerName="Giáp Đăng Khoa"
-                  ownerStudentId="ITCSIU24041"
-                  moduleScope="job/"
-                  plannedFeatures={[
-                    'MySQL 8.0 FULLTEXT keyword search across job titles & descriptions with result highlighting',
-                    '6-filter sidebar (work mode, job type, salary range, location, skill, experience) + saved searches',
-                    'Configurable pagination (10/20/50/100) and job detail view with weighted MatchScore breakdown',
-                  ]}
-                />
-              }
-            />
+            {/* Public Job Board & Job Detail */}
+            <Route path="/jobs" element={<JobBoardPage />} />
+            <Route path="/jobs/:id" element={<JobDetailPage />} />
 
             {/* Authenticated Common Routes (All 4 Roles) */}
             <Route element={<ProtectedRoute />}>
@@ -62,21 +55,7 @@ export function App() {
 
             {/* Job Seeker Routes */}
             <Route element={<ProtectedRoute allowedRoles={['JOB_SEEKER']} />}>
-              <Route
-                path="/jobs/recommended"
-                element={
-                  <TeammateModulePage
-                    title="Recommended Jobs"
-                    ownerName="Giáp Đăng Khoa"
-                    ownerStudentId="ITCSIU24041"
-                    moduleScope="job/"
-                    plannedFeatures={[
-                      'Top 10 unapplied OPEN jobs ranked by default resume skills & saved_jobs affinity',
-                      'Transparent match explanations highlighting matchedSkills and missingRequiredSkills',
-                    ]}
-                  />
-                }
-              />
+              <Route path="/jobs/recommended" element={<RecommendedJobsPage />} />
               <Route path="/candidate/resumes" element={<ResumeManagerPage />} />
               <Route path="/candidate/applications" element={<MyApplicationsPage />} />
               <Route path="/candidate/interviews" element={<MyInterviewsPage />} />
@@ -84,77 +63,21 @@ export function App() {
 
             {/* Employer Routes */}
             <Route element={<ProtectedRoute allowedRoles={['EMPLOYER']} />}>
-              <Route
-                path="/employer/company"
-                element={
-                  <TeammateModulePage
-                    title="Employer Company Profile"
-                    ownerName="Giáp Đăng Khoa"
-                    ownerStudentId="ITCSIU24041"
-                    moduleScope="company/"
-                    plannedFeatures={[
-                      'Company profile CRUD with unique tax code validation and ownership enforcement (anti-IDOR)',
-                      'Soft-delete guard blocking deletion while OPEN or PENDING job postings exist',
-                    ]}
-                  />
-                }
-              />
-              <Route
-                path="/employer/jobs"
-                element={
-                  <TeammateModulePage
-                    title="Employer Job Postings"
-                    ownerName="Giáp Đăng Khoa"
-                    ownerStudentId="ITCSIU24041"
-                    moduleScope="job/"
-                    plannedFeatures={[
-                      'Create, edit, submit for approval, and soft-delete DRAFT/OPEN job postings',
-                      'Cross-field salary validation (salary_max >= salary_min) and required/preferred skill weights',
-                    ]}
-                  />
-                }
-              />
+              <Route path="/employer/company" element={<EmployerCompanyPage />} />
+              <Route path="/employer/jobs" element={<EmployerJobsPage />} />
               <Route path="/employer/pipeline" element={<ApplicantPipelinePage />} />
             </Route>
 
             {/* Agency Staff Routes */}
             <Route element={<ProtectedRoute allowedRoles={['STAFF', 'ADMIN']} />}>
-              <Route
-                path="/staff/moderation"
-                element={
-                  <TeammateModulePage
-                    title="Staff Job & Company Moderation Queue"
-                    ownerName="Giáp Đăng Khoa"
-                    ownerStudentId="ITCSIU24041"
-                    moduleScope="job/ & company/"
-                    plannedFeatures={[
-                      'Review PENDING job postings and company verifications with approve/reject notes',
-                      'Automatic audit trail logging and SSE notifications to owning employers',
-                    ]}
-                  />
-                }
-              />
+              <Route path="/staff/moderation" element={<StaffModerationPage />} />
             </Route>
 
-            {/* Admin Routes (Phạm Gia Huy) */}
+            {/* Admin Routes */}
             <Route element={<ProtectedRoute allowedRoles={['ADMIN']} />}>
               <Route path="/admin/users" element={<AdminUsersPage />} />
               <Route path="/admin/audit-logs" element={<AuditLogsPage />} />
-              <Route
-                path="/admin/skills"
-                element={
-                  <TeammateModulePage
-                    title="Skills Catalog Administration"
-                    ownerName="Giáp Đăng Khoa"
-                    ownerStudentId="ITCSIU24041"
-                    moduleScope="skill/"
-                    plannedFeatures={[
-                      'CRUD management for standardized technical & soft skills across 8 categories',
-                      'Database state protection blocking deletion of skills referenced by OPEN jobs',
-                    ]}
-                  />
-                }
-              />
+              <Route path="/admin/skills" element={<AdminSkillsPage />} />
             </Route>
 
             {/* Fallback 404 */}
