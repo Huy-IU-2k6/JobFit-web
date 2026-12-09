@@ -41,33 +41,52 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Multi-source job synchronization engine pulling live Onsite, Hybrid, and Remote openings
- * from official company career pages (Greenhouse) and public job board APIs (Arbeitnow, Remotive),
- * applying Country/City and Work Mode filters, HTML sanitization, automatic skill tagging,
- * idempotent deduplication, and audit logging.
+ * Multi-source job synchronization engine prioritizing real companies actively hiring in Vietnam
+ * (Grab, Bosch Vietnam, KMS Technology, SmartOSC, Axon Vietnam, Sky Mavis, Endava, NielsenIQ,
+ * BJAK, what3words) alongside international career boards (Greenhouse, Arbeitnow, Remotive).
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class ExternalJobSyncService {
 
-    private static final String DEFAULT_SOURCE = "ALL";
+    private static final String DEFAULT_SOURCE = "VIETNAM_COMPANIES";
     private static final String DEFAULT_CATEGORY = "software-dev";
-    private static final int DEFAULT_LIMIT = 10;
+    private static final int DEFAULT_LIMIT = 15;
     private static final int MAX_LIMIT = 30;
     private static final int MAX_SKILLS_PER_JOB = 6;
-    private static final Set<String> ALLOWED_SOURCES = Set.of("ALL", "GREENHOUSE", "ARBEITNOW", "REMOTIVE");
+    private static final Set<String> ALLOWED_SOURCES = Set.of(
+            "VIETNAM_COMPANIES", "SMARTRECRUITERS", "ASHBY", "GREENHOUSE", "ARBEITNOW", "REMOTIVE", "ALL"
+    );
     private static final Set<String> ALLOWED_CATEGORIES = Set.of(
             "software-dev", "data", "devops-sysadmin", "qa", "product", "design", "all"
     );
     private static final Set<String> ALLOWED_WORK_MODES = Set.of("ONSITE", "HYBRID", "REMOTE");
-    private static final Map<String, String> DEFAULT_GREENHOUSE_BOARDS = new LinkedHashMap<>();
+
+    private static final Map<String, String> VIETNAM_SMARTRECRUITERS_COMPANIES = new LinkedHashMap<>();
+    private static final Map<String, String> VIETNAM_ASHBY_COMPANIES = new LinkedHashMap<>();
+    private static final Map<String, String> VIETNAM_GREENHOUSE_COMPANIES = new LinkedHashMap<>();
+    private static final Map<String, String> GLOBAL_GREENHOUSE_COMPANIES = new LinkedHashMap<>();
 
     static {
-        DEFAULT_GREENHOUSE_BOARDS.put("cloudflare", "Cloudflare");
-        DEFAULT_GREENHOUSE_BOARDS.put("stripe", "Stripe");
-        DEFAULT_GREENHOUSE_BOARDS.put("datadog", "Datadog");
-        DEFAULT_GREENHOUSE_BOARDS.put("figma", "Figma");
+        VIETNAM_SMARTRECRUITERS_COMPANIES.put("Grab", "Grab Vietnam");
+        VIETNAM_SMARTRECRUITERS_COMPANIES.put("BoschGroup", "Bosch Global Software Technologies Vietnam");
+        VIETNAM_SMARTRECRUITERS_COMPANIES.put("KMSTechnology", "KMS Technology Vietnam");
+        VIETNAM_SMARTRECRUITERS_COMPANIES.put("SmartOSC", "SmartOSC Vietnam");
+        VIETNAM_SMARTRECRUITERS_COMPANIES.put("Endava", "Endava Vietnam");
+        VIETNAM_SMARTRECRUITERS_COMPANIES.put("NielsenIQ", "NielsenIQ Vietnam");
+
+        VIETNAM_ASHBY_COMPANIES.put("skymavis", "Sky Mavis");
+        VIETNAM_ASHBY_COMPANIES.put("bjak", "BJAK Vietnam");
+        VIETNAM_ASHBY_COMPANIES.put("what3words", "what3words Vietnam");
+
+        VIETNAM_GREENHOUSE_COMPANIES.put("axon", "Axon Vietnam");
+
+        GLOBAL_GREENHOUSE_COMPANIES.put("axon", "Axon");
+        GLOBAL_GREENHOUSE_COMPANIES.put("cloudflare", "Cloudflare");
+        GLOBAL_GREENHOUSE_COMPANIES.put("stripe", "Stripe");
+        GLOBAL_GREENHOUSE_COMPANIES.put("datadog", "Datadog");
+        GLOBAL_GREENHOUSE_COMPANIES.put("figma", "Figma");
     }
 
     private static final Pattern SALARY_TOKEN =
@@ -75,6 +94,8 @@ public class ExternalJobSyncService {
 
     private final RemotiveJobClient remotiveJobClient;
     private final GreenhouseJobClient greenhouseJobClient;
+    private final SmartRecruitersJobClient smartRecruitersJobClient;
+    private final AshbyJobClient ashbyJobClient;
     private final ArbeitnowJobClient arbeitnowJobClient;
     private final CompanyRepository companyRepository;
     private final JobRepository jobRepository;
@@ -83,9 +104,9 @@ public class ExternalJobSyncService {
     private final Clock clock;
 
     /**
-     * Fetches live jobs from the selected external sources, filters by optional Country/City and
-     * Work Mode, persists up to {@code limit} new OPEN jobs with clickable original URLs, and
-     * records an immutable audit trail entry.
+     * Fetches live jobs from the selected Vietnam or global career sources, filters by Country/City
+     * and Work Mode, persists up to {@code limit} new OPEN jobs with clickable official career links,
+     * and writes an immutable audit log entry.
      */
     @Transactional
     public ExternalJobSyncResponse syncExternalJobs(
@@ -94,15 +115,19 @@ public class ExternalJobSyncService {
             String ipAddress
     ) {
         String source = normalizeSource(request != null ? request.source() : null);
-        String companyBoard = normalizeNullableLower(request != null ? request.companyBoard() : null);
+        String companyBoard = normalizeNullableTrim(request != null ? request.companyBoard() : null);
         String category = normalizeCategory(request != null ? request.category() : null);
         String locationFilter = normalizeNullableTrim(request != null ? request.location() : null);
         String workModeFilter = normalizeWorkMode(request != null ? request.workMode() : null);
         int limit = normalizeLimit(request != null ? request.limit() : null);
 
-        List<NormalizedExternalJob> candidates = fetchFromSelectedSources(source, companyBoard, category, limit);
+        List<NormalizedExternalJob> candidates = fetchFromSelectedSources(
+                source, companyBoard, category, locationFilter, limit
+        );
+
+        String effectiveLocationFilter = locationFilter;
         List<NormalizedExternalJob> filtered = candidates.stream()
-                .filter(job -> matchesLocation(job, locationFilter))
+                .filter(job -> matchesLocation(job, effectiveLocationFilter))
                 .filter(job -> workModeFilter == null || workModeFilter.equalsIgnoreCase(job.workMode()))
                 .toList();
 
@@ -130,7 +155,7 @@ public class ExternalJobSyncService {
             }
 
             String cleanCompanyName = sanitizeAndTruncate(
-                    ext.companyName() != null && !ext.companyName().isBlank() ? ext.companyName() : "Global Tech Partner",
+                    ext.companyName() != null && !ext.companyName().isBlank() ? ext.companyName() : "Tech Partner",
                     200
             );
             String taxCode = buildExternalTaxCode(cleanCompanyName);
@@ -145,7 +170,7 @@ public class ExternalJobSyncService {
                             120
                     );
                     String companyLocation = sanitizeAndTruncate(
-                            ext.location() != null && !ext.location().isBlank() ? ext.location() : "Global",
+                            ext.location() != null && !ext.location().isBlank() ? ext.location() : "Vietnam",
                             150
                     );
                     company = companyRepository.save(Company.builder()
@@ -168,7 +193,7 @@ public class ExternalJobSyncService {
             String cleanTitle = sanitizeAndTruncate(ext.title(), 200);
             String cleanDescription = buildCleanDescription(ext.descriptionHtml(), ext.sourceLabel(), ext.originalUrl());
             String cleanLocation = sanitizeAndTruncate(
-                    ext.location() != null && !ext.location().isBlank() ? ext.location() : "Global / Remote",
+                    ext.location() != null && !ext.location().isBlank() ? ext.location() : "Ho Chi Minh City, Vietnam",
                     150
             );
             BigDecimal[] salaryBounds = parseSalaryRange(ext.salaryRaw());
@@ -202,7 +227,7 @@ public class ExternalJobSyncService {
         Map<String, Object> auditSummary = new LinkedHashMap<>();
         auditSummary.put("source", sourceSummary);
         auditSummary.put("category", category);
-        auditSummary.put("locationFilter", locationFilter == null ? "ALL" : locationFilter);
+        auditSummary.put("locationFilter", effectiveLocationFilter == null ? "ALL" : effectiveLocationFilter);
         auditSummary.put("workModeFilter", workModeFilter == null ? "ALL" : workModeFilter);
         auditSummary.put("fetched", candidates.size());
         auditSummary.put("matchedFilters", filtered.size());
@@ -214,14 +239,14 @@ public class ExternalJobSyncService {
         auditLogService.record(adminId, "EXTERNAL_JOB_SYNC", null, "SYNC_" + source, null, auditSummary, ipAddress);
         log.info(
                 "External job sync completed: source={} location={} workMode={} fetched={} matched={} imported={} skipped={}",
-                sourceSummary, locationFilter, workModeFilter, candidates.size(), filtered.size(),
+                sourceSummary, effectiveLocationFilter, workModeFilter, candidates.size(), filtered.size(),
                 importedJobs.size(), skippedDuplicates
         );
 
         return new ExternalJobSyncResponse(
                 sourceSummary,
                 category,
-                locationFilter,
+                effectiveLocationFilter,
                 workModeFilter,
                 candidates.size(),
                 filtered.size(),
@@ -254,56 +279,128 @@ public class ExternalJobSyncService {
             String source,
             String companyBoard,
             String category,
+            String locationFilter,
             int limit
     ) {
-        List<NormalizedExternalJob> combined = new ArrayList<>();
+        List<List<NormalizedExternalJob>> buckets = new ArrayList<>();
         int providerAttempts = 0;
         int providerFailures = 0;
         ApiException lastError = null;
 
-        if ("GREENHOUSE".equals(source) || "ALL".equals(source)) {
-            Map<String, String> boardsToFetch = new LinkedHashMap<>();
-            if (companyBoard != null) {
-                boardsToFetch.put(companyBoard, DEFAULT_GREENHOUSE_BOARDS.getOrDefault(companyBoard, ""));
+        boolean includeVietnamBundle = "VIETNAM_COMPANIES".equals(source) || "ALL".equals(source);
+        boolean includeSmartRecruiters = "SMARTRECRUITERS".equals(source) || includeVietnamBundle;
+        boolean includeAshby = "ASHBY".equals(source) || includeVietnamBundle;
+        boolean includeGreenhouse = "GREENHOUSE".equals(source) || includeVietnamBundle;
+        boolean includeArbeitnow = "ARBEITNOW".equals(source) || "ALL".equals(source);
+        boolean includeRemotive = "REMOTIVE".equals(source) || "ALL".equals(source);
+
+        if (includeSmartRecruiters) {
+            Map<String, String> srCompanies = new LinkedHashMap<>();
+            if ("SMARTRECRUITERS".equals(source) && companyBoard != null) {
+                srCompanies.put(companyBoard, VIETNAM_SMARTRECRUITERS_COMPANIES.getOrDefault(companyBoard, companyBoard));
             } else {
-                boardsToFetch.putAll(DEFAULT_GREENHOUSE_BOARDS);
+                srCompanies.putAll(VIETNAM_SMARTRECRUITERS_COMPANIES);
             }
-            // Collect balanced samples per board so ALL mode yields diverse companies.
-            int perBoardCap = "ALL".equals(source) ? Math.max(limit * 2, 20) : Math.max(limit * 4, 40);
-            for (Map.Entry<String, String> entry : boardsToFetch.entrySet()) {
+            String countryCode = resolveSmartRecruitersCountryCode(source, locationFilter);
+            int perCompany = "SMARTRECRUITERS".equals(source) && companyBoard != null
+                    ? Math.min(30, limit * 2)
+                    : Math.max(4, Math.min(8, limit));
+            for (Map.Entry<String, String> entry : srCompanies.entrySet()) {
                 providerAttempts++;
                 try {
-                    List<NormalizedExternalJob> boardJobs =
-                            greenhouseJobClient.fetchBoardJobs(entry.getKey(), entry.getValue());
-                    combined.addAll(boardJobs.stream().limit(perBoardCap).toList());
+                    List<NormalizedExternalJob> jobs = smartRecruitersJobClient.fetchCompanyJobs(
+                            entry.getKey(), entry.getValue(), countryCode, perCompany
+                    );
+                    if (!jobs.isEmpty()) {
+                        buckets.add(jobs);
+                    }
                 } catch (ApiException ex) {
                     providerFailures++;
                     lastError = ex;
-                    log.warn("Skipped Greenhouse board '{}' during sync: {}", entry.getKey(), ex.getMessage());
+                    log.warn("Skipped SmartRecruiters company '{}': {}", entry.getKey(), ex.getMessage());
                 }
             }
         }
 
-        if ("ARBEITNOW".equals(source) || "ALL".equals(source)) {
-            providerAttempts++;
-            try {
-                combined.addAll(arbeitnowJobClient.fetchJobs());
-            } catch (ApiException ex) {
-                providerFailures++;
-                lastError = ex;
-                log.warn("Skipped Arbeitnow feed during sync: {}", ex.getMessage());
+        if (includeAshby) {
+            Map<String, String> ashbyBoards = new LinkedHashMap<>();
+            if ("ASHBY".equals(source) && companyBoard != null) {
+                ashbyBoards.put(companyBoard, VIETNAM_ASHBY_COMPANIES.getOrDefault(companyBoard, companyBoard));
+            } else {
+                ashbyBoards.putAll(VIETNAM_ASHBY_COMPANIES);
+            }
+            for (Map.Entry<String, String> entry : ashbyBoards.entrySet()) {
+                providerAttempts++;
+                try {
+                    List<NormalizedExternalJob> jobs = ashbyJobClient.fetchBoardJobs(entry.getKey(), entry.getValue());
+                    if ("VIETNAM_COMPANIES".equals(source)) {
+                        jobs = jobs.stream().filter(j -> matchesLocation(j, "Vietnam")).toList();
+                    }
+                    if (!jobs.isEmpty()) {
+                        buckets.add(jobs);
+                    }
+                } catch (ApiException ex) {
+                    providerFailures++;
+                    lastError = ex;
+                    log.warn("Skipped Ashby board '{}': {}", entry.getKey(), ex.getMessage());
+                }
             }
         }
 
-        if ("REMOTIVE".equals(source) || "ALL".equals(source)) {
+        if (includeGreenhouse) {
+            Map<String, String> ghBoards = new LinkedHashMap<>();
+            if ("GREENHOUSE".equals(source) && companyBoard != null) {
+                String token = companyBoard.toLowerCase(Locale.ROOT);
+                ghBoards.put(token, GLOBAL_GREENHOUSE_COMPANIES.getOrDefault(token, ""));
+            } else if ("VIETNAM_COMPANIES".equals(source)) {
+                ghBoards.putAll(VIETNAM_GREENHOUSE_COMPANIES);
+            } else {
+                ghBoards.putAll(GLOBAL_GREENHOUSE_COMPANIES);
+            }
+            int perBoardCap = Math.max(limit * 2, 25);
+            for (Map.Entry<String, String> entry : ghBoards.entrySet()) {
+                providerAttempts++;
+                try {
+                    List<NormalizedExternalJob> jobs = greenhouseJobClient.fetchBoardJobs(entry.getKey(), entry.getValue());
+                    if ("VIETNAM_COMPANIES".equals(source)) {
+                        jobs = jobs.stream().filter(j -> matchesLocation(j, "Vietnam")).toList();
+                    }
+                    List<NormalizedExternalJob> capped = jobs.stream().limit(perBoardCap).toList();
+                    if (!capped.isEmpty()) {
+                        buckets.add(capped);
+                    }
+                } catch (ApiException ex) {
+                    providerFailures++;
+                    lastError = ex;
+                    log.warn("Skipped Greenhouse board '{}': {}", entry.getKey(), ex.getMessage());
+                }
+            }
+        }
+
+        if (includeArbeitnow) {
+            providerAttempts++;
+            try {
+                List<NormalizedExternalJob> jobs = arbeitnowJobClient.fetchJobs();
+                if (!jobs.isEmpty()) {
+                    buckets.add(jobs);
+                }
+            } catch (ApiException ex) {
+                providerFailures++;
+                lastError = ex;
+                log.warn("Skipped Arbeitnow feed: {}", ex.getMessage());
+            }
+        }
+
+        if (includeRemotive) {
             providerAttempts++;
             try {
                 String apiCategory = "all".equals(category) ? null : category;
                 int fetchCount = Math.min(50, Math.max(limit * 2, 20));
                 List<RemotiveJobRecord> remotiveJobs = remotiveJobClient.fetchJobs(apiCategory, fetchCount);
+                List<NormalizedExternalJob> normalized = new ArrayList<>();
                 for (RemotiveJobRecord r : remotiveJobs) {
                     if (r != null && r.id() != null && r.title() != null && !r.title().isBlank()) {
-                        combined.add(new NormalizedExternalJob(
+                        normalized.add(new NormalizedExternalJob(
                                 "remotive-" + r.id(),
                                 "Remotive Public API",
                                 r.title(),
@@ -321,10 +418,13 @@ public class ExternalJobSyncService {
                         ));
                     }
                 }
+                if (!normalized.isEmpty()) {
+                    buckets.add(normalized);
+                }
             } catch (ApiException ex) {
                 providerFailures++;
                 lastError = ex;
-                log.warn("Skipped Remotive feed during sync: {}", ex.getMessage());
+                log.warn("Skipped Remotive feed: {}", ex.getMessage());
             }
         }
 
@@ -334,20 +434,99 @@ public class ExternalJobSyncService {
                     : new ApiException(
                             HttpStatus.BAD_GATEWAY,
                             "EXTERNAL_API_UNAVAILABLE",
-                            "All selected external job APIs are temporarily unreachable. Please retry shortly."
+                            "All selected external career feeds are temporarily unreachable. Please retry shortly."
                     );
         }
-        return combined;
+
+        // Round-robin interleave across companies so a single sync returns diverse employers.
+        return interleaveRoundRobin(buckets);
     }
 
-    private boolean matchesLocation(NormalizedExternalJob job, String locationFilter) {
-        if (locationFilter == null) {
+    private List<NormalizedExternalJob> interleaveRoundRobin(List<List<NormalizedExternalJob>> buckets) {
+        List<NormalizedExternalJob> interleaved = new ArrayList<>();
+        int maxSize = buckets.stream().mapToInt(List::size).max().orElse(0);
+        for (int idx = 0; idx < maxSize; idx++) {
+            for (List<NormalizedExternalJob> bucket : buckets) {
+                if (idx < bucket.size()) {
+                    interleaved.add(bucket.get(idx));
+                }
+            }
+        }
+        return interleaved;
+    }
+
+    private String resolveSmartRecruitersCountryCode(String source, String locationFilter) {
+        if ("VIETNAM_COMPANIES".equals(source)) {
+            return "vn";
+        }
+        if (locationFilter == null || locationFilter.isBlank()) {
+            return "ALL".equals(source) ? "vn" : "vn";
+        }
+        String lower = locationFilter.toLowerCase(Locale.ROOT);
+        if (isVietnamLocationTerm(lower)) {
+            return "vn";
+        }
+        if (lower.contains("singapore")) {
+            return "sg";
+        }
+        if (lower.contains("united states") || lower.equals("us") || lower.equals("usa")) {
+            return "us";
+        }
+        if (lower.contains("germany") || lower.contains("berlin") || lower.contains("munich")) {
+            return "de";
+        }
+        if (lower.contains("japan") || lower.contains("tokyo")) {
+            return "jp";
+        }
+        // Omit country filter for unrecognized global cities so SmartRecruiters returns all postings for client-side filtering.
+        return null;
+    }
+
+    /**
+     * Matches job location against a Country/City filter with Vietnamese city/country alias support
+     * (e.g. {@code "Ho Chi Minh"} matches {@code "HCMC"}, {@code "TP.HCM"}, {@code "Saigon"}).
+     */
+    static boolean matchesLocation(NormalizedExternalJob job, String locationFilter) {
+        if (locationFilter == null || locationFilter.isBlank()) {
             return true;
         }
-        String needle = locationFilter.toLowerCase(Locale.ROOT);
+        String needle = locationFilter.trim().toLowerCase(Locale.ROOT);
         String loc = job.location() == null ? "" : job.location().toLowerCase(Locale.ROOT);
         String title = job.title() == null ? "" : job.title().toLowerCase(Locale.ROOT);
-        return loc.contains(needle) || title.contains(needle);
+        String haystack = loc + " " + title;
+
+        if (haystack.contains(needle)) {
+            return true;
+        }
+        if (needle.equals("vietnam") || needle.equals("viet nam") || needle.equals("vn")) {
+            return isVietnamLocationTerm(haystack);
+        }
+        if (needle.contains("ho chi minh") || needle.equals("hcm") || needle.equals("hcmc") || needle.contains("saigon")) {
+            return haystack.contains("ho chi minh") || haystack.contains("hcmc")
+                    || haystack.contains("tp.hcm") || haystack.contains("saigon");
+        }
+        if (needle.contains("hanoi") || needle.contains("ha noi") || needle.contains("hà nội")) {
+            return haystack.contains("hanoi") || haystack.contains("ha noi") || haystack.contains("hà nội");
+        }
+        if (needle.contains("da nang") || needle.contains("danang") || needle.contains("đà nẵng")) {
+            return haystack.contains("da nang") || haystack.contains("danang") || haystack.contains("đà nẵng");
+        }
+        return false;
+    }
+
+    private static boolean isVietnamLocationTerm(String textLower) {
+        return textLower.contains("vietnam")
+                || textLower.contains("viet nam")
+                || textLower.contains("ho chi minh")
+                || textLower.contains("hcmc")
+                || textLower.contains("tp.hcm")
+                || textLower.contains("saigon")
+                || textLower.contains("hanoi")
+                || textLower.contains("ha noi")
+                || textLower.contains("hà nội")
+                || textLower.contains("da nang")
+                || textLower.contains("danang")
+                || textLower.contains("đà nẵng");
     }
 
     /**
@@ -499,12 +678,19 @@ public class ExternalJobSyncService {
 
     private String formatSourceSummary(String source, String companyBoard) {
         return switch (source) {
+            case "VIETNAM_COMPANIES" -> "Vietnam Tech Companies (Grab, Bosch, KMS, SmartOSC, Axon, Sky Mavis, Endava, NielsenIQ)";
+            case "SMARTRECRUITERS" -> companyBoard != null
+                    ? "SmartRecruiters (" + companyBoard + ")"
+                    : "Vietnam SmartRecruiters Careers";
+            case "ASHBY" -> companyBoard != null
+                    ? "Ashby (" + companyBoard + ")"
+                    : "Vietnam Ashby Careers (Sky Mavis, BJAK, what3words)";
             case "GREENHOUSE" -> companyBoard != null
                     ? "Greenhouse (" + companyBoard + ")"
                     : "Company Career Boards (Greenhouse)";
             case "ARBEITNOW" -> "Arbeitnow Public API";
             case "REMOTIVE" -> "Remotive Public API";
-            default -> "Multi-Source (Greenhouse + Arbeitnow + Remotive)";
+            default -> "All Sources (Vietnam Companies + Global APIs)";
         };
     }
 
@@ -534,11 +720,7 @@ public class ExternalJobSyncService {
 
     private String normalizeJobWorkMode(String rawWorkMode) {
         String valid = normalizeWorkMode(rawWorkMode);
-        return valid != null ? valid : "REMOTE";
-    }
-
-    private String normalizeNullableLower(String value) {
-        return (value == null || value.isBlank()) ? null : value.trim().toLowerCase(Locale.ROOT);
+        return valid != null ? valid : "ONSITE";
     }
 
     private String normalizeNullableTrim(String value) {

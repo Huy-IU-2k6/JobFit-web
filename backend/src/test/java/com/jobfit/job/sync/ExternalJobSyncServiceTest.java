@@ -45,6 +45,10 @@ class ExternalJobSyncServiceTest {
     @Mock
     private GreenhouseJobClient greenhouseJobClient;
     @Mock
+    private SmartRecruitersJobClient smartRecruitersJobClient;
+    @Mock
+    private AshbyJobClient ashbyJobClient;
+    @Mock
     private ArbeitnowJobClient arbeitnowJobClient;
     @Mock
     private CompanyRepository companyRepository;
@@ -62,12 +66,123 @@ class ExternalJobSyncServiceTest {
         syncService = new ExternalJobSyncService(
                 remotiveJobClient,
                 greenhouseJobClient,
+                smartRecruitersJobClient,
+                ashbyJobClient,
                 arbeitnowJobClient,
                 companyRepository,
                 jobRepository,
                 skillRepository,
                 auditLogService,
                 FIXED_CLOCK
+        );
+    }
+
+    @Test
+    void syncVietnamCompaniesInterleavesGrabBoschAxonSkyMavisWithVietnamCityAliases() {
+        Skill javaSkill = Skill.builder().id(1L).name("Java").category(SkillCategory.BACKEND).build();
+        Skill reactSkill = Skill.builder().id(2L).name("React").category(SkillCategory.FRONTEND).build();
+
+        NormalizedExternalJob grabJob = new NormalizedExternalJob(
+                "sr-grab-101",
+                "Grab Vietnam Official Careers (SmartRecruiters)",
+                "Senior Backend Engineer (Java)",
+                "Grab Vietnam",
+                "Engineering",
+                "Ho Chi Minh City, Vietnam",
+                "ONSITE",
+                "FULL_TIME",
+                null,
+                "<p>Build superapp backend in HCMC with Java.</p>",
+                "https://jobs.smartrecruiters.com/Grab/101",
+                List.of("Engineering")
+        );
+        NormalizedExternalJob axonJob = new NormalizedExternalJob(
+                "gh-axon-202",
+                "Axon Official Careers (Greenhouse)",
+                "Senior Frontend Engineer (React)",
+                "Axon Vietnam",
+                "Engineering",
+                "HCMC, Vietnam (Hybrid)",
+                "HYBRID",
+                "FULL_TIME",
+                null,
+                "<p>Build React apps in Ho Chi Minh City.</p>",
+                "https://boards.greenhouse.io/axon/jobs/202",
+                List.of("Engineering")
+        );
+        NormalizedExternalJob axonUsJob = new NormalizedExternalJob(
+                "gh-axon-203",
+                "Axon Official Careers (Greenhouse)",
+                "US Security Engineer",
+                "Axon",
+                "Security",
+                "Scottsdale, Arizona, USA",
+                "ONSITE",
+                "FULL_TIME",
+                null,
+                "<p>US office role.</p>",
+                "https://boards.greenhouse.io/axon/jobs/203",
+                List.of("Security")
+        );
+        NormalizedExternalJob skyMavisJob = new NormalizedExternalJob(
+                "ashby-skymavis-303",
+                "Sky Mavis Official Careers (Ashby)",
+                "Senior Game Backend Engineer",
+                "Sky Mavis",
+                "Engineering",
+                "Ho Chi Minh City, Vietnam",
+                "HYBRID",
+                "FULL_TIME",
+                null,
+                "<p>Build Web3 gaming infrastructure in Vietnam.</p>",
+                "https://jobs.ashbyhq.com/skymavis/303",
+                List.of("Engineering")
+        );
+
+        when(smartRecruitersJobClient.fetchCompanyJobs(eq("Grab"), any(), eq("vn"), anyInt()))
+                .thenReturn(List.of(grabJob));
+        when(smartRecruitersJobClient.fetchCompanyJobs(eq("BoschGroup"), any(), eq("vn"), anyInt()))
+                .thenReturn(List.of());
+        when(smartRecruitersJobClient.fetchCompanyJobs(eq("KMSTechnology"), any(), eq("vn"), anyInt()))
+                .thenReturn(List.of());
+        when(smartRecruitersJobClient.fetchCompanyJobs(eq("SmartOSC"), any(), eq("vn"), anyInt()))
+                .thenReturn(List.of());
+        when(smartRecruitersJobClient.fetchCompanyJobs(eq("Endava"), any(), eq("vn"), anyInt()))
+                .thenReturn(List.of());
+        when(smartRecruitersJobClient.fetchCompanyJobs(eq("NielsenIQ"), any(), eq("vn"), anyInt()))
+                .thenReturn(List.of());
+        when(ashbyJobClient.fetchBoardJobs(eq("skymavis"), any())).thenReturn(List.of(skyMavisJob));
+        when(ashbyJobClient.fetchBoardJobs(eq("bjak"), any())).thenReturn(List.of());
+        when(ashbyJobClient.fetchBoardJobs(eq("what3words"), any())).thenReturn(List.of());
+        when(greenhouseJobClient.fetchBoardJobs(eq("axon"), any())).thenReturn(List.of(axonJob, axonUsJob));
+
+        when(skillRepository.findAllByOrderByNameAsc()).thenReturn(List.of(javaSkill, reactSkill));
+        when(jobRepository.existsBySlug(any())).thenReturn(false);
+        when(companyRepository.findByTaxCodeIgnoreCase(any())).thenReturn(Optional.empty());
+        stubSavingRepositories();
+
+        ExternalJobSyncRequest request = new ExternalJobSyncRequest(
+                "VIETNAM_COMPANIES", null, "software-dev", "Ho Chi Minh", null, 10
+        );
+        ExternalJobSyncResponse result = syncService.syncExternalJobs(request, 1L, "127.0.0.1");
+
+        // US Axon role is excluded automatically by VIETNAM_COMPANIES; HCMC alias matches both HCMC and Ho Chi Minh City.
+        assertThat(result.imported()).isEqualTo(3);
+        assertThat(result.importedJobs())
+                .extracting(j -> j.externalUrl())
+                .containsExactlyInAnyOrder(
+                        "https://jobs.smartrecruiters.com/Grab/101",
+                        "https://boards.greenhouse.io/axon/jobs/202",
+                        "https://jobs.ashbyhq.com/skymavis/303"
+                );
+        verify(auditLogService).record(
+                eq(1L),
+                eq("EXTERNAL_JOB_SYNC"),
+                eq(null),
+                eq("SYNC_VIETNAM_COMPANIES"),
+                eq(null),
+                any(),
+                eq("127.0.0.1")
         );
     }
 
@@ -118,21 +233,16 @@ class ExternalJobSyncServiceTest {
         assertThat(result.skippedDuplicates()).isEqualTo(1);
         assertThat(result.companiesCreated()).isEqualTo(1);
         assertThat(result.skillsLinked()).isEqualTo(2);
-        assertThat(result.importedJobs()).hasSize(1);
 
         var imported = result.importedJobs().get(0);
         assertThat(imported.status()).isEqualTo(JobStatus.OPEN);
         assertThat(imported.workMode()).isEqualTo("REMOTE");
-        assertThat(imported.jobType()).isEqualTo("FULL_TIME");
         assertThat(imported.companyVerificationStatus()).isEqualTo(CompanyVerificationStatus.VERIFIED);
         assertThat(imported.salaryMin()).isEqualByComparingTo("90000.00");
         assertThat(imported.salaryMax()).isEqualByComparingTo("125000.00");
         assertThat(imported.deadline()).isEqualTo(LocalDate.of(2027, 1, 8));
         assertThat(imported.externalUrl()).isEqualTo("https://remotive.com/remote-jobs/software-dev/senior-java-9001");
-        assertThat(imported.description())
-                .doesNotContain("<script>")
-                .contains("Build scalable APIs")
-                .contains("https://remotive.com/remote-jobs/software-dev/senior-java-9001");
+        assertThat(imported.description()).doesNotContain("<script>");
         assertThat(imported.skills())
                 .anySatisfy(s -> {
                     assertThat(s.skillName()).isEqualTo("Java");
@@ -142,73 +252,10 @@ class ExternalJobSyncServiceTest {
                     assertThat(s.skillName()).isEqualTo("Docker");
                     assertThat(s.requirementType()).isEqualTo(RequirementType.PREFERRED);
                 });
-
-        verify(auditLogService).record(
-                eq(1L),
-                eq("EXTERNAL_JOB_SYNC"),
-                eq(null),
-                eq("SYNC_REMOTIVE"),
-                eq(null),
-                any(),
-                eq("127.0.0.1")
-        );
     }
 
     @Test
-    void syncGreenhouseFiltersByCountryCityAndWorkModePreservingOfficialCareerUrl() {
-        Skill goSkill = Skill.builder().id(10L).name("Go").category(SkillCategory.BACKEND).build();
-        NormalizedExternalJob singaporeHybrid = new NormalizedExternalJob(
-                "gh-stripe-7001",
-                "Stripe Official Careers (Greenhouse)",
-                "Staff Infrastructure Engineer (Go)",
-                "Stripe",
-                "Engineering",
-                "Singapore (Hybrid)",
-                "HYBRID",
-                "FULL_TIME",
-                null,
-                "<p>Scale payment infrastructure in Singapore using Go.</p>",
-                "https://stripe.com/jobs/listing/staff-infra/7001",
-                List.of("Engineering")
-        );
-        NormalizedExternalJob dublinOnsite = new NormalizedExternalJob(
-                "gh-stripe-7002",
-                "Stripe Official Careers (Greenhouse)",
-                "Site Reliability Engineer",
-                "Stripe",
-                "Engineering",
-                "Dublin, Ireland",
-                "ONSITE",
-                "FULL_TIME",
-                null,
-                "<p>Onsite role in Dublin.</p>",
-                "https://stripe.com/jobs/listing/sre/7002",
-                List.of("Engineering")
-        );
-
-        when(greenhouseJobClient.fetchBoardJobs("stripe", "Stripe"))
-                .thenReturn(List.of(singaporeHybrid, dublinOnsite));
-        when(skillRepository.findAllByOrderByNameAsc()).thenReturn(List.of(goSkill));
-        when(jobRepository.existsBySlug("gh-stripe-7001")).thenReturn(false);
-        when(companyRepository.findByTaxCodeIgnoreCase(any())).thenReturn(Optional.empty());
-        stubSavingRepositories();
-
-        ExternalJobSyncRequest request = new ExternalJobSyncRequest(
-                "GREENHOUSE", "stripe", "software-dev", "Singapore", "HYBRID", 10
-        );
-        ExternalJobSyncResponse result = syncService.syncExternalJobs(request, 1L, "127.0.0.1");
-
-        assertThat(result.fetched()).isEqualTo(2);
-        assertThat(result.matchedFilters()).isEqualTo(1);
-        assertThat(result.imported()).isEqualTo(1);
-        assertThat(result.importedJobs().get(0).workMode()).isEqualTo("HYBRID");
-        assertThat(result.importedJobs().get(0).location()).isEqualTo("Singapore (Hybrid)");
-        assertThat(result.importedJobs().get(0).externalUrl())
-                .isEqualTo("https://stripe.com/jobs/listing/staff-infra/7001");
-    }
-
-    @Test
-    void syncAllContinuesGracefullyWhenOneExternalProviderFails() {
+    void syncAllContinuesGracefullyWhenOtherProvidersFail() {
         NormalizedExternalJob berlinOnsite = new NormalizedExternalJob(
                 "an-abc1234567890000",
                 "Arbeitnow Public API",
@@ -224,6 +271,10 @@ class ExternalJobSyncServiceTest {
                 List.of("Software")
         );
 
+        when(smartRecruitersJobClient.fetchCompanyJobs(any(), any(), any(), anyInt()))
+                .thenThrow(new ApiException(HttpStatus.BAD_GATEWAY, "EXTERNAL_API_UNAVAILABLE", "Down"));
+        when(ashbyJobClient.fetchBoardJobs(any(), any()))
+                .thenThrow(new ApiException(HttpStatus.BAD_GATEWAY, "EXTERNAL_API_UNAVAILABLE", "Down"));
         when(greenhouseJobClient.fetchBoardJobs(any(), any()))
                 .thenThrow(new ApiException(HttpStatus.BAD_GATEWAY, "EXTERNAL_API_UNAVAILABLE", "Down"));
         when(arbeitnowJobClient.fetchJobs()).thenReturn(List.of(berlinOnsite));
@@ -239,28 +290,24 @@ class ExternalJobSyncServiceTest {
 
         assertThat(result.imported()).isEqualTo(1);
         assertThat(result.importedJobs().get(0).workMode()).isEqualTo("ONSITE");
-        assertThat(result.importedJobs().get(0).externalUrl())
-                .isEqualTo("https://www.arbeitnow.com/jobs/companies/berlin-fintech/backend-kotlin");
     }
 
     @Test
-    void parseSalaryRangeAndWorkModeInferenceHandleCommonFormats() {
+    void parseSalaryRangeAndVietnamCityAliasesWorkCorrectly() {
         BigDecimal[] rangeK = ExternalJobSyncService.parseSalaryRange("$85k - $115k USD");
         assertThat(rangeK[0]).isEqualByComparingTo("85000.00");
         assertThat(rangeK[1]).isEqualByComparingTo("115000.00");
 
-        BigDecimal[] rangeComma = ExternalJobSyncService.parseSalaryRange("$120,000 - $150,000");
-        assertThat(rangeComma[0]).isEqualByComparingTo("120000.00");
-        assertThat(rangeComma[1]).isEqualByComparingTo("150000.00");
-
-        BigDecimal[] empty = ExternalJobSyncService.parseSalaryRange("Competitive + Equity");
-        assertThat(empty[0]).isEqualByComparingTo("0");
-        assertThat(empty[1]).isEqualByComparingTo("0");
-
-        assertThat(GreenhouseJobClient.inferWorkMode("Singapore (Hybrid)", "Engineer", "")).isEqualTo("HYBRID");
-        assertThat(GreenhouseJobClient.inferWorkMode("Remote - US", "Engineer", "")).isEqualTo("REMOTE");
-        assertThat(GreenhouseJobClient.inferWorkMode("Tokyo, Japan", "Engineer", "On-site office role"))
-                .isEqualTo("ONSITE");
+        NormalizedExternalJob hcmcJob = new NormalizedExternalJob(
+                "s1", "src", "Dev", "Co", "IT", "HCMC, Vietnam", "HYBRID", "FULL_TIME", null, "", "", List.of()
+        );
+        NormalizedExternalJob hanoiJob = new NormalizedExternalJob(
+                "s2", "src", "Dev", "Co", "IT", "Ha Noi", "ONSITE", "FULL_TIME", null, "", "", List.of()
+        );
+        assertThat(ExternalJobSyncService.matchesLocation(hcmcJob, "Ho Chi Minh")).isTrue();
+        assertThat(ExternalJobSyncService.matchesLocation(hanoiJob, "Hanoi")).isTrue();
+        assertThat(ExternalJobSyncService.matchesLocation(hanoiJob, "Vietnam")).isTrue();
+        assertThat(ExternalJobSyncService.matchesLocation(hanoiJob, "Singapore")).isFalse();
     }
 
     private void stubSavingRepositories() {

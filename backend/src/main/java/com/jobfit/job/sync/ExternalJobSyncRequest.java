@@ -6,19 +6,19 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 /**
- * Request body for Admin multi-source synchronization across official company career pages
- * (Greenhouse) and public job board APIs (Arbeitnow, Remotive), with Country/City and Work Mode filters.
+ * Request body for Admin multi-source synchronization across Vietnam-hiring official company
+ * career portals (SmartRecruiters, Ashby, Greenhouse) and global public job APIs (Arbeitnow, Remotive).
  */
 public record ExternalJobSyncRequest(
         @Pattern(
-                regexp = "ALL|GREENHOUSE|ARBEITNOW|REMOTIVE",
-                message = "Source must be ALL, GREENHOUSE, ARBEITNOW, or REMOTIVE."
+                regexp = "VIETNAM_COMPANIES|SMARTRECRUITERS|ASHBY|GREENHOUSE|ARBEITNOW|REMOTIVE|ALL",
+                message = "Source must be VIETNAM_COMPANIES, SMARTRECRUITERS, ASHBY, GREENHOUSE, ARBEITNOW, REMOTIVE, or ALL."
         )
         String source,
 
         @Pattern(
-                regexp = "^$|^[a-z0-9][a-z0-9-]{0,49}$",
-                message = "Company board token must contain only lowercase letters, numbers, and hyphens."
+                regexp = "^$|^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$",
+                message = "Company board token must contain only letters, numbers, underscores, and hyphens."
         )
         String companyBoard,
 
