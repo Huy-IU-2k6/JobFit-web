@@ -1,0 +1,633 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Bookmark,
+  BookmarkCheck,
+  Briefcase,
+  Building2,
+  Calendar,
+  DollarSign,
+  Filter,
+  MapPin,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import toast from 'react-hot-toast';
+import {
+  marketplaceApi,
+  type JobItem,
+  type JobSearchParams,
+  type SavedSearchItem,
+  type SkillItem,
+} from '@/api/marketplaceApi';
+import { EmptyState } from '@/components/EmptyState';
+import { HighlightText } from '@/components/HighlightText';
+import { PaginationBar } from '@/components/PaginationBar';
+import { ApplyModal } from '@/components/pipeline/ApplyModal';
+import { SkeletonLoader } from '@/components/SkeletonLoader';
+import { useAuth } from '@/context/AuthContext';
+import type { PageSizeOption } from '@/types';
+import { parseApiError } from '@/utils/errorUtils';
+
+const INITIAL_FILTERS: JobSearchParams = {
+  q: '',
+  workMode: '',
+  jobType: '',
+  location: '',
+  minSalary: undefined,
+  maxExp: undefined,
+  skillId: undefined,
+  page: 0,
+  size: 10,
+  sortBy: 'created_at',
+  direction: 'desc',
+};
+
+function formatSalary(min: number, max: number): string {
+  const fmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+  if (min === 0 && max === 0) return 'Negotiable';
+  if (min === max) return fmt.format(max);
+  return `${fmt.format(min)} – ${fmt.format(max)}`;
+}
+
+/**
+ * Public Job Board with MySQL 8.0 FULLTEXT search, 6 filters, keyword highlighting,
+ * saved search presets, bookmarks, configurable pagination (10/20/50/100), and Apply dialog.
+ */
+export function JobBoardPage() {
+  const { user, isAuthenticated } = useAuth();
+  const navigate = useNavigate();
+  const isJobSeeker = isAuthenticated && user?.role === 'JOB_SEEKER';
+
+  const [skills, setSkills] = useState<SkillItem[]>([]);
+  const [jobs, setJobs] = useState<JobItem[]>([]);
+  const [totalElements, setTotalElements] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+  const [fromIndex, setFromIndex] = useState(0);
+  const [toIndex, setToIndex] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [filters, setFilters] = useState<JobSearchParams>(INITIAL_FILTERS);
+  const [keywordInput, setKeywordInput] = useState('');
+
+  const [savedSearchName, setSavedSearchName] = useState('');
+  const [savedSearches, setSavedSearches] = useState<SavedSearchItem[]>([]);
+  const [savingSearch, setSavingSearch] = useState(false);
+
+  const [applyingJob, setApplyingJob] = useState<{
+    id: number;
+    title: string;
+    companyName?: string;
+  } | null>(null);
+
+  // Debounce keyword search to avoid excessive API calls while typing.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setFilters((prev) => (prev.q === keywordInput ? prev : { ...prev, q: keywordInput, page: 0 }));
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [keywordInput]);
+
+  useEffect(() => {
+    marketplaceApi
+      .getSkills()
+      .then(setSkills)
+      .catch(() => {
+        // Skills dropdown degrades gracefully if unavailable.
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!isJobSeeker) {
+      setSavedSearches([]);
+      return;
+    }
+    marketplaceApi
+      .getSavedSearches()
+      .then(setSavedSearches)
+      .catch(() => {
+        setSavedSearches([]);
+      });
+  }, [isJobSeeker]);
+
+  const fetchJobs = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    const params: JobSearchParams = {
+      page: filters.page ?? 0,
+      size: filters.size ?? 10,
+      sortBy: filters.sortBy ?? 'created_at',
+      direction: filters.direction ?? 'desc',
+    };
+    if (filters.q?.trim()) params.q = filters.q.trim();
+    if (filters.workMode) params.workMode = filters.workMode;
+    if (filters.jobType) params.jobType = filters.jobType;
+    if (filters.location?.trim()) params.location = filters.location.trim();
+    if (filters.minSalary !== undefined && !Number.isNaN(filters.minSalary)) params.minSalary = filters.minSalary;
+    if (filters.maxExp !== undefined && !Number.isNaN(filters.maxExp)) params.maxExp = filters.maxExp;
+    if (filters.skillId) params.skillId = filters.skillId;
+
+    try {
+      const pageData = await marketplaceApi.searchJobs(params);
+      setJobs(pageData.items ?? []);
+      setTotalElements(pageData.totalElements ?? 0);
+      setTotalPages(pageData.totalPages ?? 0);
+      setFromIndex(pageData.from ?? 0);
+      setToIndex(pageData.to ?? 0);
+    } catch (err) {
+      setError(parseApiError(err, 'Could not load open jobs. Please try again.').message);
+    } finally {
+      setLoading(false);
+    }
+  }, [filters]);
+
+  useEffect(() => {
+    void fetchJobs();
+  }, [fetchJobs]);
+
+  const handleResetFilters = () => {
+    setKeywordInput('');
+    setFilters(INITIAL_FILTERS);
+  };
+
+  const handleSaveSearch = async () => {
+    if (!savedSearchName.trim()) {
+      toast.error('Please enter a name for this search preset.');
+      return;
+    }
+    setSavingSearch(true);
+    try {
+      const created = await marketplaceApi.createSavedSearch(savedSearchName.trim(), JSON.stringify(filters));
+      setSavedSearches((prev) => [created, ...prev]);
+      setSavedSearchName('');
+      toast.success('Search preset saved.');
+    } catch (err) {
+      toast.error(parseApiError(err, 'Could not save search preset.').message);
+    } finally {
+      setSavingSearch(false);
+    }
+  };
+
+  const handleDeleteSavedSearch = async (id: number) => {
+    try {
+      await marketplaceApi.deleteSavedSearch(id);
+      setSavedSearches((prev) => prev.filter((item) => item.id !== id));
+      toast.success('Search preset removed.');
+    } catch (err) {
+      toast.error(parseApiError(err, 'Could not remove search preset.').message);
+    }
+  };
+
+  const handleApplySavedSearch = (item: SavedSearchItem) => {
+    try {
+      const parsed = JSON.parse(item.criteriaJson) as JobSearchParams;
+      setKeywordInput(parsed.q ?? '');
+      setFilters({ ...INITIAL_FILTERS, ...parsed, page: 0 });
+      toast.success(`Loaded preset "${item.name}".`);
+    } catch {
+      toast.error('Saved search preset has invalid criteria.');
+    }
+  };
+
+  const handleToggleSaveJob = async (job: JobItem) => {
+    if (!isJobSeeker) {
+      toast('Sign in as a Job Seeker to bookmark jobs.');
+      navigate('/login');
+      return;
+    }
+    try {
+      if (job.saved) {
+        await marketplaceApi.unsaveJob(job.id);
+        setJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, saved: false } : j)));
+        toast.success('Removed from saved jobs.');
+      } else {
+        await marketplaceApi.saveJob(job.id);
+        setJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, saved: true } : j)));
+        toast.success('Job saved to bookmarks.');
+      }
+    } catch (err) {
+      toast.error(parseApiError(err, 'Could not update bookmark.').message);
+    }
+  };
+
+  const handleOpenApply = (job: JobItem) => {
+    if (!isAuthenticated) {
+      toast('Please sign in as a Job Seeker to apply.');
+      navigate('/login');
+      return;
+    }
+    if (user?.role !== 'JOB_SEEKER') {
+      toast.error('Only Job Seeker accounts can apply to jobs.');
+      return;
+    }
+    setApplyingJob({
+      id: job.id,
+      title: job.title,
+      companyName: job.companyName ?? undefined,
+    });
+  };
+
+  const activeQuery = filters.q ?? '';
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Public Job Board</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Explore verified open opportunities with instant keyword search and multi-criteria filtering.
+          </p>
+        </div>
+        {isJobSeeker && (
+          <Link to="/jobs/recommended" className="btn-accent shrink-0">
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
+            Recommended For Me
+          </Link>
+        )}
+      </div>
+
+      {/* Search + 6 Filters Card */}
+      <section aria-label="Job search filters" className="card space-y-4 p-4 sm:p-5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+            <Filter className="h-4 w-4 text-brand-700" aria-hidden="true" />
+            <span>Search & Filters</span>
+          </div>
+          <button
+            type="button"
+            onClick={handleResetFilters}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-brand-700"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+            Reset Filters
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="sm:col-span-2">
+            <label htmlFor="job-search-q" className="label-field">
+              Keyword (Title or Description)
+            </label>
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                id="job-search-q"
+                type="search"
+                placeholder="e.g. Java, Spring Boot, React, DevOps..."
+                value={keywordInput}
+                onChange={(e) => setKeywordInput(e.target.value)}
+                className="input-field pl-9"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="job-filter-workmode" className="label-field">
+              Work Mode
+            </label>
+            <select
+              id="job-filter-workmode"
+              value={filters.workMode ?? ''}
+              onChange={(e) => setFilters((p) => ({ ...p, workMode: e.target.value, page: 0 }))}
+              className="input-field"
+            >
+              <option value="">All Work Modes</option>
+              <option value="ONSITE">Onsite</option>
+              <option value="HYBRID">Hybrid</option>
+              <option value="REMOTE">Remote</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="job-filter-type" className="label-field">
+              Job Type
+            </label>
+            <select
+              id="job-filter-type"
+              value={filters.jobType ?? ''}
+              onChange={(e) => setFilters((p) => ({ ...p, jobType: e.target.value, page: 0 }))}
+              className="input-field"
+            >
+              <option value="">All Job Types</option>
+              <option value="FULL_TIME">Full-time</option>
+              <option value="PART_TIME">Part-time</option>
+              <option value="CONTRACT">Contract</option>
+              <option value="INTERNSHIP">Internship</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="job-filter-location" className="label-field">
+              Location
+            </label>
+            <input
+              id="job-filter-location"
+              type="text"
+              placeholder="e.g. Ho Chi Minh, Ha Noi"
+              value={filters.location ?? ''}
+              onChange={(e) => setFilters((p) => ({ ...p, location: e.target.value, page: 0 }))}
+              className="input-field"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="job-filter-salary" className="label-field">
+              Min Salary (USD)
+            </label>
+            <input
+              id="job-filter-salary"
+              type="number"
+              min={0}
+              placeholder="e.g. 1500"
+              value={filters.minSalary ?? ''}
+              onChange={(e) =>
+                setFilters((p) => ({
+                  ...p,
+                  minSalary: e.target.value === '' ? undefined : Number(e.target.value),
+                  page: 0,
+                }))
+              }
+              className="input-field"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="job-filter-exp" className="label-field">
+              Max Required Exp (Years)
+            </label>
+            <input
+              id="job-filter-exp"
+              type="number"
+              min={0}
+              placeholder="e.g. 3"
+              value={filters.maxExp ?? ''}
+              onChange={(e) =>
+                setFilters((p) => ({
+                  ...p,
+                  maxExp: e.target.value === '' ? undefined : Number(e.target.value),
+                  page: 0,
+                }))
+              }
+              className="input-field"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="job-filter-skill" className="label-field">
+              Required Skill
+            </label>
+            <select
+              id="job-filter-skill"
+              value={filters.skillId ?? ''}
+              onChange={(e) =>
+                setFilters((p) => ({
+                  ...p,
+                  skillId: e.target.value ? Number(e.target.value) : undefined,
+                  page: 0,
+                }))
+              }
+              className="input-field"
+            >
+              <option value="">All Skills</option>
+              {skills.map((skill) => (
+                <option key={skill.id} value={skill.id}>
+                  {skill.name} ({skill.category})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Sort & Saved Searches Bar */}
+        <div className="flex flex-col gap-3 border-t border-surface-border pt-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="job-sort" className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Sort By
+            </label>
+            <select
+              id="job-sort"
+              value={`${filters.sortBy ?? 'created_at'}:${filters.direction ?? 'desc'}`}
+              onChange={(e) => {
+                const [sortBy, direction] = e.target.value.split(':') as [
+                  JobSearchParams['sortBy'],
+                  JobSearchParams['direction'],
+                ];
+                setFilters((p) => ({ ...p, sortBy, direction, page: 0 }));
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-800 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+            >
+              <option value="created_at:desc">Newest First</option>
+              <option value="salaryMax:desc">Highest Salary</option>
+              <option value="deadline:asc">Earliest Deadline</option>
+              <option value="title:asc">Title (A–Z)</option>
+            </select>
+          </div>
+
+          {isJobSeeker && (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                aria-label="Saved search preset name"
+                placeholder="Save current filter as..."
+                value={savedSearchName}
+                onChange={(e) => setSavedSearchName(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+              />
+              <button
+                type="button"
+                disabled={savingSearch}
+                onClick={handleSaveSearch}
+                className="btn-secondary py-1.5 text-xs"
+              >
+                Save Search
+              </button>
+            </div>
+          )}
+        </div>
+
+        {isJobSeeker && savedSearches.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span className="text-xs font-semibold text-slate-500">Saved presets:</span>
+            {savedSearches.map((preset) => (
+              <span
+                key={preset.id}
+                className="inline-flex items-center gap-1 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-800"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleApplySavedSearch(preset)}
+                  className="hover:underline"
+                >
+                  {preset.name}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteSavedSearch(preset.id)}
+                  aria-label={`Delete saved search ${preset.name}`}
+                  className="rounded-full p-0.5 text-brand-600 hover:bg-brand-100 hover:text-red-700"
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {error && (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">
+          {error}
+        </div>
+      )}
+
+      {/* Results List */}
+      {loading ? (
+        <SkeletonLoader rows={5} />
+      ) : jobs.length === 0 ? (
+        <EmptyState
+          title="No matching jobs found"
+          description="Try broadening your keyword or adjusting salary, work mode, or experience filters."
+          action={
+            <button type="button" onClick={handleResetFilters} className="btn-primary">
+              Clear All Filters
+            </button>
+          }
+        />
+      ) : (
+        <div className="space-y-3">
+          {jobs.map((job) => (
+            <article
+              key={job.id}
+              className="card p-4 transition-shadow hover:shadow-elevated sm:p-5"
+            >
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      to={`/jobs/${job.id}`}
+                      className="text-lg font-bold text-brand-800 hover:text-brand-600 hover:underline"
+                    >
+                      <HighlightText text={job.title} query={activeQuery} />
+                    </Link>
+                    <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-semibold text-brand-700">
+                      {job.workMode}
+                    </span>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                      {job.jobType.replace('_', ' ')}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-slate-600 sm:text-sm">
+                    <span className="inline-flex items-center gap-1">
+                      <Building2 className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                      {job.companyName ?? 'Company'}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                      {job.location}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-accent-700">
+                      <DollarSign className="h-4 w-4" aria-hidden="true" />
+                      {formatSalary(job.salaryMin, job.salaryMax)}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Briefcase className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                      {job.minExperienceYears}+ yrs exp
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Calendar className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                      Due {job.deadline}
+                    </span>
+                  </div>
+
+                  <p className="line-clamp-2 text-sm text-slate-700">
+                    <HighlightText text={job.description} query={activeQuery} />
+                  </p>
+
+                  {job.skills.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {job.skills.slice(0, 6).map((s) => (
+                        <span
+                          key={s.skillId}
+                          className={`rounded-md px-2 py-0.5 text-xs font-medium ${
+                            s.requirementType === 'REQUIRED'
+                              ? 'border border-brand-200 bg-brand-50 text-brand-800'
+                              : 'border border-slate-200 bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          {s.skillName}
+                        </span>
+                      ))}
+                      {job.skills.length > 6 && (
+                        <span className="text-xs text-slate-500">+{job.skills.length - 6} more</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2 sm:flex-col sm:items-stretch">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenApply(job)}
+                    className="btn-accent flex-1 justify-center sm:w-32"
+                  >
+                    Apply Now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSaveJob(job)}
+                    className="btn-secondary flex-1 justify-center sm:w-32"
+                    aria-pressed={job.saved}
+                  >
+                    {job.saved ? (
+                      <>
+                        <BookmarkCheck className="h-4 w-4 text-brand-700" aria-hidden="true" />
+                        Saved
+                      </>
+                    ) : (
+                      <>
+                        <Bookmark className="h-4 w-4" aria-hidden="true" />
+                        Save
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {/* Pagination Bar */}
+      <PaginationBar
+        page={filters.page ?? 0}
+        size={(filters.size ?? 10) as PageSizeOption}
+        totalElements={totalElements}
+        totalPages={totalPages}
+        from={fromIndex}
+        to={toIndex}
+        disabled={loading}
+        onPageChange={(nextPage) => setFilters((p) => ({ ...p, page: nextPage }))}
+        onSizeChange={(nextSize) => setFilters((p) => ({ ...p, size: nextSize, page: 0 }))}
+      />
+
+      {applyingJob && (
+        <ApplyModal
+          open={true}
+          jobId={applyingJob.id}
+          jobTitle={applyingJob.title}
+          companyName={applyingJob.companyName}
+          onClose={() => setApplyingJob(null)}
+        />
+      )}
+    </div>
+  );
+}

@@ -2,6 +2,7 @@ package com.jobfit.application;
 
 import java.util.Collection;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -64,4 +65,10 @@ public interface ApplicationRepository extends JpaRepository<Application, Long> 
     @Query("SELECT COUNT(a) > 0 FROM Application a WHERE a.resume.id = :resumeId "
             + "AND a.job.company.employerId = :employerId")
     boolean existsByResumeIdAndEmployerId(@Param("resumeId") Long resumeId, @Param("employerId") Long employerId);
+
+    /**
+     * Returns IDs of all jobs the candidate has already applied to (used to exclude them from recommendations).
+     */
+    @Query("SELECT a.job.id FROM Application a WHERE a.seeker.id = :seekerId")
+    Set<Long> findAppliedJobIdsBySeekerId(@Param("seekerId") Long seekerId);
 }
