@@ -135,7 +135,7 @@ export interface JobSearchParams {
   skillId?: number;
   page?: number;
   size?: PageSizeOption;
-  sortBy?: 'created_at' | 'salaryMax' | 'deadline' | 'title';
+  sortBy?: 'relevance' | 'created_at' | 'salaryMax' | 'deadline' | 'title';
   direction?: 'asc' | 'desc';
 }
 

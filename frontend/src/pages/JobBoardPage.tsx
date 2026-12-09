@@ -35,7 +35,7 @@ import { parseApiError } from '@/utils/errorUtils';
 
 const JOB_BOARD_SEARCH_STORAGE_KEY = 'jobfit_job_board_query';
 const ALLOWED_PAGE_SIZES: readonly PageSizeOption[] = [10, 20, 50, 100];
-const ALLOWED_SORT_FIELDS = ['created_at', 'salaryMax', 'deadline', 'title'] as const;
+const ALLOWED_SORT_FIELDS = ['relevance', 'created_at', 'salaryMax', 'deadline', 'title'] as const;
 
 const INITIAL_FILTERS: JobSearchParams = {
   q: '',
@@ -130,6 +130,23 @@ function formatSalary(min: number, max: number): string {
 }
 
 /**
+ * Extracts a clean role-focused preview snippet by skipping leading "Company Description"
+ * boilerplate when a Job Description / Qualifications section follows.
+ */
+function getCleanSnippet(description: string): string {
+  const withoutSource = description.replace(/\s*Source\s*:[\s\S]*$/i, '').trim();
+  if (/^\s*(?:company\s+description|about\s+)/i.test(withoutSource)) {
+    const roleMatch = withoutSource.match(
+      /\b(?:job\s+description|your\s+responsibilities|key\s+responsibilities|what\s+you(?:'ll|\s+will)\s+do|qualifications|requirements)\b/i,
+    );
+    if (roleMatch && roleMatch.index !== undefined && roleMatch.index > 0) {
+      return withoutSource.slice(roleMatch.index).trim();
+    }
+  }
+  return withoutSource;
+}
+
+/**
  * Public Job Board with MySQL 8.0 FULLTEXT search, 6 filters, keyword highlighting,
  * saved search presets, bookmarks, configurable pagination (10/20/50/100), and Apply dialog.
  */
@@ -180,10 +197,24 @@ export function JobBoardPage() {
     }
   }, [filters, searchParams, setSearchParams]);
 
-  // Debounce keyword search to avoid excessive API calls while typing.
+  // Debounce keyword search to avoid excessive API calls while typing, and auto-select Best Match sort.
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      setFilters((prev) => (prev.q === keywordInput ? prev : { ...prev, q: keywordInput, page: 0 }));
+      setFilters((prev) => {
+        if (prev.q === keywordInput) return prev;
+        const hadQuery = Boolean(prev.q?.trim());
+        const hasQuery = Boolean(keywordInput.trim());
+        let nextSortBy = prev.sortBy ?? 'created_at';
+        let nextDirection = prev.direction ?? 'desc';
+        if (!hadQuery && hasQuery && nextSortBy === 'created_at') {
+          nextSortBy = 'relevance';
+          nextDirection = 'desc';
+        } else if (hadQuery && !hasQuery && nextSortBy === 'relevance') {
+          nextSortBy = 'created_at';
+          nextDirection = 'desc';
+        }
+        return { ...prev, q: keywordInput, sortBy: nextSortBy, direction: nextDirection, page: 0 };
+      });
     }, 300);
     return () => window.clearTimeout(timer);
   }, [keywordInput]);
@@ -335,6 +366,68 @@ export function JobBoardPage() {
   };
 
   const activeQuery = filters.q ?? '';
+  const selectedSkillName = filters.skillId
+    ? skills.find((s) => s.id === filters.skillId)?.name
+    : undefined;
+
+  const activeFilterChips: Array<{ key: string; label: string; onRemove: () => void }> = [];
+  if (activeQuery.trim()) {
+    activeFilterChips.push({
+      key: 'q',
+      label: `Keyword: "${activeQuery.trim()}"`,
+      onRemove: () => {
+        setKeywordInput('');
+        setFilters((p) => ({
+          ...p,
+          q: '',
+          sortBy: p.sortBy === 'relevance' ? 'created_at' : p.sortBy,
+          page: 0,
+        }));
+      },
+    });
+  }
+  if (filters.workMode) {
+    activeFilterChips.push({
+      key: 'workMode',
+      label: `Work Mode: ${filters.workMode}`,
+      onRemove: () => setFilters((p) => ({ ...p, workMode: '', page: 0 })),
+    });
+  }
+  if (filters.jobType) {
+    activeFilterChips.push({
+      key: 'jobType',
+      label: `Job Type: ${filters.jobType.replace('_', ' ')}`,
+      onRemove: () => setFilters((p) => ({ ...p, jobType: '', page: 0 })),
+    });
+  }
+  if (filters.location?.trim()) {
+    activeFilterChips.push({
+      key: 'location',
+      label: `Location: ${filters.location.trim()}`,
+      onRemove: () => setFilters((p) => ({ ...p, location: '', page: 0 })),
+    });
+  }
+  if (filters.minSalary !== undefined && !Number.isNaN(filters.minSalary)) {
+    activeFilterChips.push({
+      key: 'minSalary',
+      label: `Min Salary: $${filters.minSalary.toLocaleString()}`,
+      onRemove: () => setFilters((p) => ({ ...p, minSalary: undefined, page: 0 })),
+    });
+  }
+  if (filters.maxExp !== undefined && !Number.isNaN(filters.maxExp)) {
+    activeFilterChips.push({
+      key: 'maxExp',
+      label: `Max Exp: <= ${filters.maxExp} yrs`,
+      onRemove: () => setFilters((p) => ({ ...p, maxExp: undefined, page: 0 })),
+    });
+  }
+  if (filters.skillId) {
+    activeFilterChips.push({
+      key: 'skillId',
+      label: `Skill: ${selectedSkillName ?? `#${filters.skillId}`}`,
+      onRemove: () => setFilters((p) => ({ ...p, skillId: undefined, page: 0 })),
+    });
+  }
 
   return (
     <div className="space-y-6">
@@ -384,7 +477,7 @@ export function JobBoardPage() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="sm:col-span-2">
             <label htmlFor="job-search-q" className="label-field">
-              Keyword (Title or Description)
+              Keyword (Title, Skill, Company, or Description)
             </label>
             <div className="relative">
               <Search
@@ -394,7 +487,7 @@ export function JobBoardPage() {
               <input
                 id="job-search-q"
                 type="search"
-                placeholder="e.g. Java, Spring Boot, React, DevOps..."
+                placeholder="e.g. Software Engineer, C++, Java, Spring Boot, Bosch..."
                 value={keywordInput}
                 onChange={(e) => setKeywordInput(e.target.value)}
                 className="input-field pl-9"
@@ -537,6 +630,7 @@ export function JobBoardPage() {
               }}
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-800 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
             >
+              <option value="relevance:desc">Best Match (Relevance)</option>
               <option value="created_at:desc">Newest First</option>
               <option value="salaryMax:desc">Highest Salary</option>
               <option value="deadline:asc">Earliest Deadline</option>
@@ -593,6 +687,30 @@ export function JobBoardPage() {
             ))}
           </div>
         )}
+
+        {activeFilterChips.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-surface-border pt-3">
+            <span className="text-xs font-semibold text-slate-500">
+              Active filters ({totalElements} {totalElements === 1 ? 'job' : 'jobs'}):
+            </span>
+            {activeFilterChips.map((chip) => (
+              <span
+                key={chip.key}
+                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-800"
+              >
+                {chip.label}
+                <button
+                  type="button"
+                  onClick={chip.onRemove}
+                  aria-label={`Remove ${chip.label}`}
+                  className="rounded-full p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
       </section>
 
       {error && (
@@ -637,6 +755,12 @@ export function JobBoardPage() {
                     <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
                       {job.jobType.replace('_', ' ')}
                     </span>
+                    {job.matchScore !== null && job.matchScore !== undefined && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-accent-50 px-2.5 py-0.5 text-xs font-semibold text-accent-800">
+                        <Sparkles className="h-3 w-3" aria-hidden="true" />
+                        {Math.round(job.matchScore)}% Match
+                      </span>
+                    )}
                     {job.externalUrl && (
                       <a
                         href={job.externalUrl}
@@ -653,7 +777,7 @@ export function JobBoardPage() {
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-slate-600 sm:text-sm">
                     <span className="inline-flex items-center gap-1">
                       <Building2 className="h-4 w-4 text-slate-400" aria-hidden="true" />
-                      {job.companyName ?? 'Company'}
+                      <HighlightText text={job.companyName ?? 'Company'} query={activeQuery} />
                     </span>
                     <span className="inline-flex items-center gap-1">
                       <MapPin className="h-4 w-4 text-slate-400" aria-hidden="true" />
@@ -674,7 +798,7 @@ export function JobBoardPage() {
                   </div>
 
                   <p className="line-clamp-2 text-sm text-slate-700">
-                    <HighlightText text={job.description} query={activeQuery} />
+                    <HighlightText text={getCleanSnippet(job.description)} query={activeQuery} />
                   </p>
 
                   {job.skills.length > 0 && (
