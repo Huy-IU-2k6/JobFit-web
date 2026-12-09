@@ -7,6 +7,7 @@ import jakarta.persistence.IdClass;
 import jakarta.persistence.Table;
 import java.io.Serializable;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Objects;
 import lombok.Getter;
 import lombok.Setter;
@@ -30,7 +31,7 @@ public class SavedJob {
     private Long jobId;
 
     @Column(name = "saved_at", nullable = false)
-    private LocalDateTime savedAt = LocalDateTime.now();
+    private LocalDateTime savedAt = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
 
     @Column(name = "note", length = 500)
     private String note;
