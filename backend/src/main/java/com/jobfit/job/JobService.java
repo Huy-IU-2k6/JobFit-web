@@ -53,6 +53,7 @@ public class JobService {
     private final ApplicationRepository applicationRepository;
     private final JobMatchService jobMatchService;
     private final TfIdfSimilarityService tfIdfSimilarityService;
+    private final JobSearchMatcher jobSearchMatcher;
     private final NotificationService notificationService;
     private final AuditLogService auditLogService;
     private final Clock clock;
@@ -65,6 +66,7 @@ public class JobService {
         int safeSize = ALLOWED_PAGE_SIZES.contains(size) ? size : 10;
 
         String sortColumn = switch (sortBy == null ? "" : sortBy.trim()) {
+            case "relevance" -> "relevance";
             case "salaryMax", "salary_max" -> "salary_max";
             case "salaryMin", "salary_min" -> "salary_min";
             case "deadline" -> "deadline";
@@ -78,7 +80,8 @@ public class JobService {
 
     /**
      * Searches public OPEN non-expired jobs using MySQL 8.0 FULLTEXT search + 6 filters,
-     * batch-fetching company and skills without N+1 queries.
+     * applying field-weighted multi-term precision verification and relevance ranking when a
+     * keyword is provided, and batch-fetching company and skills without N+1 queries.
      */
     @Transactional(readOnly = true)
     public PageResponse<JobResponse> searchJobs(
@@ -93,41 +96,96 @@ public class JobService {
             UserPrincipal viewer
     ) {
         String cleanKeyword = emptyToNull(q);
-        String booleanQuery = buildFulltextBooleanQuery(cleanKeyword);
+        String cleanWorkMode = emptyToUpperNull(workMode);
+        String cleanJobType = emptyToUpperNull(jobType);
+        String cleanLocation = emptyToNull(location);
         LocalDate today = LocalDate.now(clock);
 
-        Page<Long> idPage = jobRepository.searchPublicJobIds(
-                cleanKeyword,
-                booleanQuery,
-                emptyToUpperNull(workMode),
-                emptyToUpperNull(jobType),
-                emptyToNull(location),
-                minSalary,
-                maxExp,
-                skillId,
-                today,
-                pageable
-        );
+        List<Job> pageJobs;
+        long totalElements;
 
-        List<Long> ids = idPage.getContent();
-        if (ids.isEmpty()) {
-            return PageResponse.from(new PageImpl<>(List.of(), pageable, idPage.getTotalElements()));
+        if (cleanKeyword == null) {
+            Pageable sqlPageable = sanitizeSqlPageable(pageable);
+            Page<Long> idPage = jobRepository.searchPublicJobIds(
+                    null,
+                    null,
+                    cleanWorkMode,
+                    cleanJobType,
+                    cleanLocation,
+                    minSalary,
+                    maxExp,
+                    skillId,
+                    today,
+                    sqlPageable
+            );
+            totalElements = idPage.getTotalElements();
+            List<Long> ids = idPage.getContent();
+            if (ids.isEmpty()) {
+                return PageResponse.from(new PageImpl<>(List.of(), sqlPageable, totalElements));
+            }
+            Map<Long, Job> jobsById = jobRepository.findAllWithDetailsByIdIn(ids).stream()
+                    .collect(Collectors.toMap(Job::getId, Function.identity()));
+            pageJobs = ids.stream()
+                    .map(jobsById::get)
+                    .filter(Objects::nonNull)
+                    .toList();
+        } else {
+            String booleanQuery = buildFulltextBooleanQuery(cleanKeyword);
+            List<String> queryTokens = jobSearchMatcher.tokenizeQuery(cleanKeyword);
+            String primaryToken = queryTokens.isEmpty() ? null : queryTokens.get(0);
+
+            List<Long> candidateIds = jobRepository.searchPublicJobCandidateIds(
+                    cleanKeyword,
+                    booleanQuery,
+                    primaryToken,
+                    cleanWorkMode,
+                    cleanJobType,
+                    cleanLocation,
+                    minSalary,
+                    maxExp,
+                    skillId,
+                    today
+            );
+            if (candidateIds.isEmpty()) {
+                return PageResponse.from(new PageImpl<>(List.of(), pageable, 0));
+            }
+
+            List<Job> candidates = jobRepository.findAllWithDetailsByIdIn(candidateIds);
+            List<RankedJob> matched = candidates.stream()
+                    .map(job -> new RankedJob(job, jobSearchMatcher.scoreRelevance(job, cleanKeyword)))
+                    .filter(r -> r.relevanceScore() > 0.0)
+                    .sorted(buildRankedJobComparator(pageable))
+                    .toList();
+
+            totalElements = matched.size();
+            int start = (int) Math.min(pageable.getOffset(), totalElements);
+            int end = (int) Math.min(start + pageable.getPageSize(), totalElements);
+            pageJobs = matched.subList(start, end).stream()
+                    .map(RankedJob::job)
+                    .toList();
         }
-
-        Map<Long, Job> jobsById = jobRepository.findAllWithDetailsByIdIn(ids).stream()
-                .collect(Collectors.toMap(Job::getId, Function.identity()));
 
         Set<Long> savedJobIds = (viewer != null && viewer.getRole() == Role.JOB_SEEKER)
                 ? savedJobRepository.findSavedJobIdsBySeekerId(viewer.getId())
                 : Set.of();
 
-        List<JobResponse> ordered = ids.stream()
-                .map(jobsById::get)
-                .filter(Objects::nonNull)
-                .map(job -> JobResponse.from(job, null, savedJobIds.contains(job.getId())))
+        Resume primaryResume = (viewer != null && viewer.getRole() == Role.JOB_SEEKER)
+                ? findPrimaryResume(viewer.getId())
+                : null;
+        Map<Long, Double> textSimilarities = (primaryResume != null && !pageJobs.isEmpty())
+                ? tfIdfSimilarityService.computeSimilarities(buildResumeDocument(primaryResume), pageJobs)
+                : Map.of();
+
+        List<JobResponse> ordered = pageJobs.stream()
+                .map(job -> {
+                    MatchResult match = primaryResume != null
+                            ? computeMatch(job, primaryResume, textSimilarities.getOrDefault(job.getId(), 0.0))
+                            : null;
+                    return JobResponse.from(job, match, savedJobIds.contains(job.getId()));
+                })
                 .toList();
 
-        return PageResponse.from(new PageImpl<>(ordered, pageable, idPage.getTotalElements()));
+        return PageResponse.from(new PageImpl<>(ordered, pageable, totalElements));
     }
 
     /**
@@ -388,8 +446,8 @@ public class JobService {
     }
 
     /**
-     * Converts free-text search input into a safe MySQL FULLTEXT BOOLEAN MODE query by stripping
-     * operator characters and appending wildcard prefixes to tokens of length &gt;= 3.
+     * Converts free-text search input into a safe MySQL FULLTEXT BOOLEAN MODE query using strict
+     * AND semantics ({@code +token*}) after stripping operator characters.
      */
     static String buildFulltextBooleanQuery(String rawKeyword) {
         if (rawKeyword == null || rawKeyword.isBlank()) {
@@ -401,9 +459,76 @@ public class JobService {
         }
         String query = java.util.Arrays.stream(sanitized.split("\\s+"))
                 .filter(token -> token.length() >= 3)
-                .map(token -> token + "*")
+                .map(token -> "+" + token + "*")
                 .collect(Collectors.joining(" "));
         return query.isBlank() ? null : query;
+    }
+
+    private Pageable sanitizeSqlPageable(Pageable pageable) {
+        Sort.Order firstOrder = pageable.getSort().stream().findFirst().orElse(null);
+        if (firstOrder != null && "relevance".equalsIgnoreCase(firstOrder.getProperty())) {
+            return PageRequest.of(
+                    pageable.getPageNumber(),
+                    pageable.getPageSize(),
+                    Sort.by(Sort.Direction.DESC, "created_at")
+            );
+        }
+        return pageable;
+    }
+
+    private Comparator<RankedJob> buildRankedJobComparator(Pageable pageable) {
+        Sort.Order order = pageable.getSort().stream().findFirst().orElse(null);
+        String property = order != null ? order.getProperty() : "relevance";
+        boolean ascending = order != null && order.isAscending();
+
+        Comparator<RankedJob> byRelevanceDesc = Comparator.comparingDouble(RankedJob::relevanceScore).reversed();
+        Comparator<RankedJob> byCreatedDesc = Comparator.comparing(
+                (RankedJob r) -> r.job().getCreatedAt(),
+                Comparator.nullsLast(Comparator.reverseOrder())
+        );
+        Comparator<RankedJob> byIdDesc = Comparator.comparing(
+                (RankedJob r) -> r.job().getId(),
+                Comparator.nullsLast(Comparator.reverseOrder())
+        );
+
+        Comparator<RankedJob> primary = switch (property) {
+            case "salary_max" -> {
+                Comparator<RankedJob> cmp = Comparator.comparing(
+                        r -> r.job().getSalaryMax() == null ? BigDecimal.ZERO : r.job().getSalaryMax());
+                yield ascending ? cmp : cmp.reversed();
+            }
+            case "salary_min" -> {
+                Comparator<RankedJob> cmp = Comparator.comparing(
+                        r -> r.job().getSalaryMin() == null ? BigDecimal.ZERO : r.job().getSalaryMin());
+                yield ascending ? cmp : cmp.reversed();
+            }
+            case "deadline" -> {
+                Comparator<RankedJob> cmp = Comparator.comparing(
+                        r -> r.job().getDeadline(),
+                        Comparator.nullsLast(Comparator.naturalOrder()));
+                yield ascending ? cmp : cmp.reversed();
+            }
+            case "title" -> {
+                Comparator<RankedJob> cmp = Comparator.comparing(
+                        r -> r.job().getTitle() == null ? "" : r.job().getTitle().toLowerCase(Locale.ROOT));
+                yield ascending ? cmp : cmp.reversed();
+            }
+            case "created_at" -> {
+                Comparator<RankedJob> cmp = Comparator.comparing(
+                        r -> r.job().getCreatedAt(),
+                        Comparator.nullsLast(Comparator.naturalOrder()));
+                yield ascending ? cmp : cmp.reversed();
+            }
+            default -> byRelevanceDesc;
+        };
+
+        return primary
+                .thenComparing(byRelevanceDesc)
+                .thenComparing(byCreatedDesc)
+                .thenComparing(byIdDesc);
+    }
+
+    private record RankedJob(Job job, double relevanceScore) {
     }
 
     private String buildResumeDocument(Resume resume) {

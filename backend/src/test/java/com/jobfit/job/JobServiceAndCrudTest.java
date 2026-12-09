@@ -83,6 +83,7 @@ class JobServiceAndCrudTest {
                 applicationRepository,
                 new JobMatchService(),
                 new TfIdfSimilarityService(),
+                new JobSearchMatcher(),
                 notificationService,
                 auditLogService,
                 FIXED_CLOCK
@@ -196,7 +197,8 @@ class JobServiceAndCrudTest {
 
     @Test
     void buildFulltextBooleanQuerySanitizesSpecialOperators() {
-        assertThat(JobService.buildFulltextBooleanQuery("Java +Spring -C++")).isEqualTo("Java* Spring*");
+        assertThat(JobService.buildFulltextBooleanQuery("Java +Spring -C++")).isEqualTo("+Java* +Spring*");
+        assertThat(JobService.buildFulltextBooleanQuery("software engineer")).isEqualTo("+software* +engineer*");
         assertThat(JobService.buildFulltextBooleanQuery("Go AI")).isNull();
     }
 

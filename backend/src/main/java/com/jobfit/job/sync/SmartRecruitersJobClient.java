@@ -193,10 +193,12 @@ public class SmartRecruitersJobClient {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        appendSection(sb, jobAd.sections().companyDescription());
+        // Put role-specific responsibilities and qualifications before generic company boilerplate
+        // so job cards display meaningful snippets and search indexing stays focused on the role.
         appendSection(sb, jobAd.sections().jobDescription());
         appendSection(sb, jobAd.sections().qualifications());
         appendSection(sb, jobAd.sections().additionalInformation());
+        appendSection(sb, jobAd.sections().companyDescription());
         return sb.toString();
     }
 
