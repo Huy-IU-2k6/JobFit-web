@@ -3,9 +3,9 @@ package com.jobfit.skill;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -13,10 +13,13 @@ import org.springframework.transaction.annotation.Transactional;
  * Idempotently ensures core IT skills (such as C++, C, JavaScript, SQL, Git, OOP, DSA,
  * Embedded Systems, Spring Security, Microservices) exist in the {@code skills} taxonomy
  * on application startup without requiring a full database reset.
+ *
+ * <p>Uses {@link ObjectProvider} rather than {@code @ConditionalOnBean} so the bean is always
+ * registered in production (where JPA repositories are created after component scanning) while
+ * cleanly no-oping in {@code @WebMvcTest} slices that exclude JPA.</p>
  */
 @Slf4j
 @Component
-@ConditionalOnBean(SkillRepository.class)
 @RequiredArgsConstructor
 public class SkillTaxonomySeeder implements ApplicationRunner {
 
@@ -47,11 +50,15 @@ public class SkillTaxonomySeeder implements ApplicationRunner {
             new SeedSkill("Data Structures & Algorithms", SkillCategory.SOFT_SKILL, "Algorithmic problem solving, complexity, and data structures")
     );
 
-    private final SkillRepository skillRepository;
+    private final ObjectProvider<SkillRepository> skillRepositoryProvider;
 
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
+        SkillRepository skillRepository = skillRepositoryProvider.getIfAvailable();
+        if (skillRepository == null) {
+            return;
+        }
         int added = 0;
         for (SeedSkill entry : SUPPLEMENTAL_SKILLS) {
             if (!skillRepository.existsByNameIgnoreCase(entry.name())) {
