@@ -16,6 +16,7 @@ import com.jobfit.notification.NotificationType;
 import com.jobfit.resume.Resume;
 import com.jobfit.resume.ResumeRepository;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Comparator;
@@ -154,7 +155,9 @@ public class JobService {
             isSaved = savedJobRepository.existsBySeekerIdAndJobId(viewer.getId(), id);
             Resume primaryResume = findPrimaryResume(viewer.getId());
             if (primaryResume != null) {
-                matchResult = computeMatch(job, primaryResume);
+                Map<Long, Double> textSim = tfIdfSimilarityService.computeSimilarities(
+                        buildResumeDocument(primaryResume), List.of(job));
+                matchResult = computeMatch(job, primaryResume, textSim.getOrDefault(job.getId(), 0.0));
             }
         }
 
@@ -210,19 +213,19 @@ public class JobService {
 
         return eligibleJobs.stream()
                 .map(job -> {
+                    double textSim = textSimilarities.getOrDefault(job.getId(), 0.0);
                     MatchResult match = primaryResume != null
-                            ? computeMatch(job, primaryResume)
+                            ? computeMatch(job, primaryResume, textSim)
                             : jobMatchService.calculate(job, Set.of(), 0, null);
                     boolean hasSkills = job.getSkills() != null && !job.getSkills().isEmpty();
                     int affinity = (int) job.getSkills().stream()
                             .filter(js -> js.getSkill() != null && savedAffinitySkillIds.contains(js.getSkill().getId()))
                             .count();
-                    double textSim = textSimilarities.getOrDefault(job.getId(), 0.0);
                     double affinityBonus = Math.min(5.0, affinity * 1.5);
                     // Hybrid Content-Based score: 70% structured weighted match + 30% TF-IDF text cosine + saved affinity.
                     double hybridRank = hasSkills
                             ? 0.70 * match.score().doubleValue() + 0.30 * (textSim * 100.0) + affinityBonus
-                            : 0.40 * match.score().doubleValue() + 0.60 * (textSim * 100.0) + affinityBonus;
+                            : match.score().doubleValue() + affinityBonus;
                     return new ScoredJob(job, match, hasSkills, hybridRank, affinity);
                 })
                 .sorted(Comparator
@@ -432,19 +435,40 @@ public class JobService {
         return resumes.isEmpty() ? null : resumes.get(0);
     }
 
-    private MatchResult computeMatch(Job job, Resume resume) {
+    private MatchResult computeMatch(Job job, Resume resume, double textSimilarity) {
         Set<Long> resumeSkillIds = resume.getSkills() == null
                 ? Set.of()
                 : resume.getSkills().stream()
                         .filter(rs -> rs.getSkill() != null)
                         .map(rs -> rs.getSkill().getId())
                         .collect(Collectors.toSet());
-        return jobMatchService.calculate(
+        MatchResult base = jobMatchService.calculate(
                 job,
                 resumeSkillIds,
                 resume.getYearsOfExperience(),
                 resume.getExpectedSalary()
         );
+        // When a job declares no structured skills (e.g. non-IT Supply Chain roles), replace the
+        // default 100% skill component with real TF-IDF text similarity so unrelated jobs never show 100%.
+        boolean hasDeclaredSkills = job.getSkills() != null && !job.getSkills().isEmpty();
+        if (!hasDeclaredSkills) {
+            double semanticSkillMatch = Math.min(1.0, Math.max(0.0, textSimilarity * 2.0));
+            double roundedSemantic = BigDecimal.valueOf(semanticSkillMatch)
+                    .setScale(4, RoundingMode.HALF_UP)
+                    .doubleValue();
+            double raw = 100.0 * (0.60 * semanticSkillMatch + 0.25 * base.experienceMatch() + 0.15 * base.salaryFit());
+            BigDecimal adjustedScore = BigDecimal.valueOf(Math.min(100.0, Math.max(0.0, raw)))
+                    .setScale(2, RoundingMode.HALF_UP);
+            return new MatchResult(
+                    adjustedScore,
+                    roundedSemantic,
+                    base.experienceMatch(),
+                    base.salaryFit(),
+                    base.matchedSkills(),
+                    base.missingRequiredSkills()
+            );
+        }
+        return base;
     }
 
     private String emptyToNull(String val) {

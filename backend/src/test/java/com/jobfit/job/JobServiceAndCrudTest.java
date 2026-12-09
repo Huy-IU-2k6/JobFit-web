@@ -166,7 +166,9 @@ class JobServiceAndCrudTest {
                 .build();
 
         Job untaggedJob = Job.builder()
-                .id(103L).company(company).title("General Hardware Intern").status(JobStatus.OPEN)
+                .id(103L).company(company).title("Intern, Supply Chain")
+                .description("Coordinate warehouse logistics, freight customs, and vendor procurement.")
+                .status(JobStatus.OPEN)
                 .salaryMin(BigDecimal.ZERO).salaryMax(BigDecimal.ZERO)
                 .minExperienceYears(0).deadline(LocalDate.of(2027, 2, 1))
                 .skills(List.of())
@@ -174,6 +176,7 @@ class JobServiceAndCrudTest {
 
         Resume resume = Resume.builder()
                 .id(10L).seekerId(50L).yearsOfExperience(3).expectedSalary(BigDecimal.valueOf(2000))
+                .parsedText("Computer Science student skilled in Java, Spring Boot, C++, MySQL, Algorithms.")
                 .skills(List.of(ResumeSkill.builder().skill(javaSkill).build()))
                 .build();
 
@@ -187,6 +190,8 @@ class JobServiceAndCrudTest {
 
         assertThat(recommended).extracting(JobResponse::id).containsExactly(100L, 101L, 103L);
         assertThat(recommended.get(0).matchScore()).isGreaterThan(recommended.get(1).matchScore());
+        // Unrelated Supply Chain job with 0 skills must NOT show an inflated 100% match.
+        assertThat(recommended.get(2).matchScore()).isLessThan(new BigDecimal("50.00"));
     }
 
     @Test
