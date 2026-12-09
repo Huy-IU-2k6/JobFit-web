@@ -139,7 +139,14 @@ export interface JobSearchParams {
   direction?: 'asc' | 'desc';
 }
 
-export type ExternalJobSource = 'ALL' | 'GREENHOUSE' | 'ARBEITNOW' | 'REMOTIVE';
+export type ExternalJobSource =
+  | 'VIETNAM_COMPANIES'
+  | 'SMARTRECRUITERS'
+  | 'ASHBY'
+  | 'GREENHOUSE'
+  | 'ARBEITNOW'
+  | 'REMOTIVE'
+  | 'ALL';
 
 export type ExternalJobCategory =
   | 'software-dev'
