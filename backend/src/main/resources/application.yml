@@ -69,3 +69,5 @@ app:
   rate-limit:
     login-max-failed-attempts: 5
     login-window-minutes: 1
+  external-jobs:
+    remotive-url: ${REMOTIVE_API_URL:https://remotive.com/api/remote-jobs}
