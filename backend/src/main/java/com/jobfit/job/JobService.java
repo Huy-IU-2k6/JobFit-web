@@ -1,0 +1,407 @@
+package com.jobfit.job;
+
+import com.jobfit.admin.audit.AuditLogService;
+import com.jobfit.application.ApplicationRepository;
+import com.jobfit.auth.Role;
+import com.jobfit.auth.UserPrincipal;
+import com.jobfit.common.HtmlSanitizer;
+import com.jobfit.common.PageResponse;
+import com.jobfit.common.exception.BadRequestException;
+import com.jobfit.common.exception.ConflictException;
+import com.jobfit.common.exception.ForbiddenException;
+import com.jobfit.common.exception.ResourceNotFoundException;
+import com.jobfit.job.dto.JobResponse;
+import com.jobfit.notification.NotificationService;
+import com.jobfit.notification.NotificationType;
+import com.jobfit.resume.Resume;
+import com.jobfit.resume.ResumeRepository;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Search, recommendation, moderation workflow, and expiration business logic for job postings.
+ */
+@Service
+@RequiredArgsConstructor
+public class JobService {
+
+    private static final Set<Integer> ALLOWED_PAGE_SIZES = Set.of(10, 20, 50, 100);
+    private static final int RECOMMENDATION_LIMIT = 10;
+
+    private final JobRepository jobRepository;
+    private final SavedJobRepository savedJobRepository;
+    private final ResumeRepository resumeRepository;
+    private final ApplicationRepository applicationRepository;
+    private final JobMatchService jobMatchService;
+    private final NotificationService notificationService;
+    private final AuditLogService auditLogService;
+    private final Clock clock;
+
+    /**
+     * Normalizes public job search pagination and whitelists database sort columns to prevent SQL injection.
+     */
+    public Pageable normalizePageable(int page, int size, String sortBy, String direction) {
+        int safePage = Math.max(0, page);
+        int safeSize = ALLOWED_PAGE_SIZES.contains(size) ? size : 10;
+
+        String sortColumn = switch (sortBy == null ? "" : sortBy.trim()) {
+            case "salaryMax", "salary_max" -> "salary_max";
+            case "salaryMin", "salary_min" -> "salary_min";
+            case "deadline" -> "deadline";
+            case "title" -> "title";
+            default -> "created_at";
+        };
+
+        Sort.Direction dir = "asc".equalsIgnoreCase(direction) ? Sort.Direction.ASC : Sort.Direction.DESC;
+        return PageRequest.of(safePage, safeSize, Sort.by(dir, sortColumn));
+    }
+
+    /**
+     * Searches public OPEN non-expired jobs using MySQL 8.0 FULLTEXT search + 6 filters,
+     * batch-fetching company and skills without N+1 queries.
+     */
+    @Transactional(readOnly = true)
+    public PageResponse<JobResponse> searchJobs(
+            String q,
+            String workMode,
+            String jobType,
+            String location,
+            BigDecimal minSalary,
+            Integer maxExp,
+            Long skillId,
+            Pageable pageable,
+            UserPrincipal viewer
+    ) {
+        String cleanKeyword = emptyToNull(q);
+        String booleanQuery = buildFulltextBooleanQuery(cleanKeyword);
+        LocalDate today = LocalDate.now(clock);
+
+        Page<Long> idPage = jobRepository.searchPublicJobIds(
+                cleanKeyword,
+                booleanQuery,
+                emptyToUpperNull(workMode),
+                emptyToUpperNull(jobType),
+                emptyToNull(location),
+                minSalary,
+                maxExp,
+                skillId,
+                today,
+                pageable
+        );
+
+        List<Long> ids = idPage.getContent();
+        if (ids.isEmpty()) {
+            return PageResponse.from(new PageImpl<>(List.of(), pageable, idPage.getTotalElements()));
+        }
+
+        Map<Long, Job> jobsById = jobRepository.findAllWithDetailsByIdIn(ids).stream()
+                .collect(Collectors.toMap(Job::getId, Function.identity()));
+
+        Set<Long> savedJobIds = (viewer != null && viewer.getRole() == Role.JOB_SEEKER)
+                ? savedJobRepository.findSavedJobIdsBySeekerId(viewer.getId())
+                : Set.of();
+
+        List<JobResponse> ordered = ids.stream()
+                .map(jobsById::get)
+                .filter(Objects::nonNull)
+                .map(job -> JobResponse.from(job, null, savedJobIds.contains(job.getId())))
+                .toList();
+
+        return PageResponse.from(new PageImpl<>(ordered, pageable, idPage.getTotalElements()));
+    }
+
+    /**
+     * Retrieves detailed information for a single active job, enriching with live Match Score
+     * and bookmark status when viewed by an authenticated JOB_SEEKER.
+     */
+    @Transactional(readOnly = true)
+    public JobResponse getJobDetail(Long id, UserPrincipal viewer) {
+        Job job = jobRepository.findActiveDetailedById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Job", id));
+
+        // Non-OPEN jobs are only visible to their owning employer, Staff, or Admin.
+        if (job.getStatus() != JobStatus.OPEN) {
+            boolean canView = viewer != null && (viewer.getRole() == Role.ADMIN
+                    || viewer.getRole() == Role.STAFF
+                    || viewer.getId().equals(job.getEmployerId()));
+            if (!canView) {
+                throw new ResourceNotFoundException("Job", id);
+            }
+        }
+
+        MatchResult matchResult = null;
+        boolean isSaved = false;
+        if (viewer != null && viewer.getRole() == Role.JOB_SEEKER) {
+            isSaved = savedJobRepository.existsBySeekerIdAndJobId(viewer.getId(), id);
+            Resume primaryResume = findPrimaryResume(viewer.getId());
+            if (primaryResume != null) {
+                matchResult = computeMatch(job, primaryResume);
+            }
+        }
+
+        return JobResponse.from(job, matchResult, isSaved);
+    }
+
+    /**
+     * Ranks up to Top 10 unapplied OPEN jobs for a job seeker using their default resume skills,
+     * weighted {@link JobMatchService} scoring, and saved-job skill affinity as a tie-breaker.
+     */
+    @Transactional(readOnly = true)
+    public List<JobResponse> recommendJobs(Long seekerId) {
+        LocalDate today = LocalDate.now(clock);
+        List<Job> openJobs = jobRepository.findOpenJobsForRecommendation(today);
+        if (openJobs.isEmpty()) {
+            return List.of();
+        }
+
+        Set<Long> appliedJobIds = applicationRepository.findAppliedJobIdsBySeekerId(seekerId);
+        Set<Long> savedJobIds = savedJobRepository.findSavedJobIdsBySeekerId(seekerId);
+        Resume primaryResume = findPrimaryResume(seekerId);
+
+        // Collect skill IDs from already-saved jobs for lightweight preference affinity.
+        Set<Long> savedAffinitySkillIds = new HashSet<>();
+        if (!savedJobIds.isEmpty()) {
+            for (Job saved : jobRepository.findAllWithDetailsByIdIn(savedJobIds)) {
+                saved.getSkills().forEach(js -> {
+                    if (js.getSkill() != null) {
+                        savedAffinitySkillIds.add(js.getSkill().getId());
+                    }
+                });
+            }
+        }
+
+        record ScoredJob(Job job, MatchResult match, int affinityHits) {}
+
+        return openJobs.stream()
+                .filter(job -> !appliedJobIds.contains(job.getId()))
+                .map(job -> {
+                    MatchResult match = primaryResume != null
+                            ? computeMatch(job, primaryResume)
+                            : jobMatchService.calculate(job, Set.of(), 0, null);
+                    int affinity = (int) job.getSkills().stream()
+                            .filter(js -> js.getSkill() != null && savedAffinitySkillIds.contains(js.getSkill().getId()))
+                            .count();
+                    return new ScoredJob(job, match, affinity);
+                })
+                .sorted(Comparator
+                        .comparing((ScoredJob s) -> s.match().score(), Comparator.reverseOrder())
+                        .thenComparing(Comparator.comparingInt(ScoredJob::affinityHits).reversed())
+                        .thenComparing(s -> s.job().getCreatedAt(), Comparator.nullsLast(Comparator.reverseOrder())))
+                .limit(RECOMMENDATION_LIMIT)
+                .map(s -> JobResponse.from(s.job(), s.match(), savedJobIds.contains(s.job().getId())))
+                .toList();
+    }
+
+    /**
+     * Submits a DRAFT or REJECTED job posting to the Staff moderation queue (status -> PENDING).
+     */
+    @Transactional
+    public JobResponse submitForApproval(Long jobId, UserPrincipal actor, String ipAddress) {
+        Job job = jobRepository.findActiveDetailedById(jobId)
+                .orElseThrow(() -> new ResourceNotFoundException("Job", jobId));
+
+        if (actor.getRole() != Role.ADMIN && !actor.getId().equals(job.getEmployerId())) {
+            throw new ForbiddenException("You do not own this job posting.");
+        }
+        if (job.getStatus() != JobStatus.DRAFT && job.getStatus() != JobStatus.REJECTED) {
+            throw new ConflictException(
+                    "INVALID_JOB_TRANSITION",
+                    "Only DRAFT or REJECTED jobs can be submitted for Staff approval."
+            );
+        }
+
+        JobStatus previous = job.getStatus();
+        job.setStatus(JobStatus.PENDING);
+        Job saved = jobRepository.save(job);
+        auditLogService.record(
+                actor.getId(),
+                "JOB",
+                saved.getId(),
+                "SUBMIT_FOR_APPROVAL",
+                Map.of("status", previous.name()),
+                Map.of("status", saved.getStatus().name()),
+                ipAddress
+        );
+        return JobResponse.from(saved);
+    }
+
+    /**
+     * Closes an OPEN job posting manually (Employer owner or Admin).
+     */
+    @Transactional
+    public JobResponse closeJob(Long jobId, UserPrincipal actor, String ipAddress) {
+        Job job = jobRepository.findActiveDetailedById(jobId)
+                .orElseThrow(() -> new ResourceNotFoundException("Job", jobId));
+
+        if (actor.getRole() != Role.ADMIN && actor.getRole() != Role.STAFF
+                && !actor.getId().equals(job.getEmployerId())) {
+            throw new ForbiddenException("You do not own this job posting.");
+        }
+        if (job.getStatus() != JobStatus.OPEN) {
+            throw new ConflictException("INVALID_JOB_TRANSITION", "Only OPEN jobs can be closed.");
+        }
+
+        job.setStatus(JobStatus.CLOSED);
+        Job saved = jobRepository.save(job);
+        auditLogService.record(
+                actor.getId(),
+                "JOB",
+                saved.getId(),
+                "CLOSE",
+                Map.of("status", JobStatus.OPEN.name()),
+                Map.of("status", JobStatus.CLOSED.name()),
+                ipAddress
+        );
+        return JobResponse.from(saved);
+    }
+
+    /**
+     * Approves or rejects a PENDING job posting (Staff/Admin), sending an SSE notification
+     * to the owning employer and writing an immutable audit log entry.
+     */
+    @Transactional
+    public JobResponse moderateJob(
+            Long jobId,
+            String action,
+            String reason,
+            Long staffId,
+            String ipAddress
+    ) {
+        Job job = jobRepository.findActiveDetailedById(jobId)
+                .orElseThrow(() -> new ResourceNotFoundException("Job", jobId));
+
+        if (job.getStatus() != JobStatus.PENDING) {
+            throw new ConflictException("JOB_NOT_PENDING", "Only PENDING jobs can be moderated.");
+        }
+
+        Long employerId = job.getEmployerId();
+        String normalizedAction = action == null ? "" : action.trim().toUpperCase(Locale.ROOT);
+        String cleanReason = (reason != null && !reason.isBlank()) ? HtmlSanitizer.sanitizePlainText(reason) : null;
+
+        if ("APPROVE".equals(normalizedAction)) {
+            job.setStatus(JobStatus.OPEN);
+            Job saved = jobRepository.save(job);
+            if (employerId != null) {
+                notificationService.notify(
+                        employerId,
+                        NotificationType.JOB_APPROVED,
+                        "Job Approved",
+                        "Your job '" + saved.getTitle() + "' has been approved and is now OPEN.",
+                        "JOB",
+                        saved.getId()
+                );
+            }
+            auditLogService.record(
+                    staffId,
+                    "JOB",
+                    saved.getId(),
+                    "MODERATE_APPROVE",
+                    Map.of("status", JobStatus.PENDING.name()),
+                    Map.of("status", JobStatus.OPEN.name()),
+                    ipAddress
+            );
+            return JobResponse.from(saved);
+        }
+
+        if ("REJECT".equals(normalizedAction)) {
+            job.setStatus(JobStatus.REJECTED);
+            Job saved = jobRepository.save(job);
+            if (employerId != null) {
+                String detail = cleanReason != null ? " Reason: " + cleanReason : "";
+                notificationService.notify(
+                        employerId,
+                        NotificationType.JOB_REJECTED,
+                        "Job Rejected",
+                        "Your job '" + saved.getTitle() + "' was rejected." + detail,
+                        "JOB",
+                        saved.getId()
+                );
+            }
+            auditLogService.record(
+                    staffId,
+                    "JOB",
+                    saved.getId(),
+                    "MODERATE_REJECT",
+                    Map.of("status", JobStatus.PENDING.name()),
+                    Map.of("status", JobStatus.REJECTED.name(), "reason", cleanReason == null ? "" : cleanReason),
+                    ipAddress
+            );
+            return JobResponse.from(saved);
+        }
+
+        throw new BadRequestException("INVALID_MODERATION_ACTION", "Action must be APPROVE or REJECT.");
+    }
+
+    /**
+     * Marks all overdue OPEN jobs whose deadline is before today as EXPIRED.
+     */
+    @Transactional
+    public int expireOverdueJobs() {
+        return jobRepository.markExpiredJobs(LocalDate.now(clock));
+    }
+
+    /**
+     * Converts free-text search input into a safe MySQL FULLTEXT BOOLEAN MODE query by stripping
+     * operator characters and appending wildcard prefixes to tokens of length &gt;= 3.
+     */
+    static String buildFulltextBooleanQuery(String rawKeyword) {
+        if (rawKeyword == null || rawKeyword.isBlank()) {
+            return null;
+        }
+        String sanitized = rawKeyword.replaceAll("[+\\-<>()~*\"@]", " ").trim();
+        if (sanitized.isBlank()) {
+            return null;
+        }
+        String query = java.util.Arrays.stream(sanitized.split("\\s+"))
+                .filter(token -> token.length() >= 3)
+                .map(token -> token + "*")
+                .collect(Collectors.joining(" "));
+        return query.isBlank() ? null : query;
+    }
+
+    private Resume findPrimaryResume(Long seekerId) {
+        List<Resume> resumes = resumeRepository.findActiveBySeekerId(seekerId);
+        return resumes.isEmpty() ? null : resumes.get(0);
+    }
+
+    private MatchResult computeMatch(Job job, Resume resume) {
+        Set<Long> resumeSkillIds = resume.getSkills() == null
+                ? Set.of()
+                : resume.getSkills().stream()
+                        .filter(rs -> rs.getSkill() != null)
+                        .map(rs -> rs.getSkill().getId())
+                        .collect(Collectors.toSet());
+        return jobMatchService.calculate(
+                job,
+                resumeSkillIds,
+                resume.getYearsOfExperience(),
+                resume.getExpectedSalary()
+        );
+    }
+
+    private String emptyToNull(String val) {
+        return (val == null || val.isBlank()) ? null : val.trim();
+    }
+
+    private String emptyToUpperNull(String val) {
+        return (val == null || val.isBlank()) ? null : val.trim().toUpperCase(Locale.ROOT);
+    }
+}
