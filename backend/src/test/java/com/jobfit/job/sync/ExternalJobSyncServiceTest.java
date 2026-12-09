@@ -312,6 +312,32 @@ class ExternalJobSyncServiceTest {
         assertThat(ExternalJobSyncService.matchesLocation(hanoiJob, "Singapore")).isFalse();
     }
 
+    @Test
+    void extractMinExperienceYearsReadsQualificationsAndAvoidsFakeJuniorRequirement() {
+        String endavaJuniorDesc = """
+                Company Description Over 20 years of experience delivering software globally.
+                Job Description Develop 5G Radio software in C++ and Linux.
+                Qualifications If you are studying or have just graduated from University with a Bachelor Degree in Computer Science.
+                """;
+        assertThat(ExternalJobSyncService.extractMinExperienceYears(
+                "Junior Software Engineer (C/C++, Linux)", endavaJuniorDesc)).isZero();
+
+        assertThat(ExternalJobSyncService.extractMinExperienceYears(
+                "Junior Java Developer", "Qualifications: At least 1 year of backend Java experience.")).isEqualTo(1);
+
+        assertThat(ExternalJobSyncService.extractMinExperienceYears(
+                "Backend Engineer", "Requirements: 3-5 years of software development experience.")).isEqualTo(3);
+
+        assertThat(ExternalJobSyncService.extractMinExperienceYears(
+                "Software Engineer", "Requirements: Up to 1 year of experience; fresh graduates welcome.")).isZero();
+
+        assertThat(ExternalJobSyncService.extractMinExperienceYears(
+                "Senior Backend Engineer", "Design distributed systems.")).isEqualTo(3);
+
+        assertThat(ExternalJobSyncService.extractMinExperienceYears(
+                "Staff Platform Architect", "Lead cloud architecture.")).isEqualTo(5);
+    }
+
     private void stubSavingRepositories() {
         AtomicLong companyIds = new AtomicLong(100);
         when(companyRepository.save(any(Company.class))).thenAnswer(inv -> {

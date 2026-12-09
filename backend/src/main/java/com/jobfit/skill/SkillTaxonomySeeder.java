@@ -5,6 +5,7 @@ import com.jobfit.job.JobRepository;
 import com.jobfit.job.JobSkill;
 import com.jobfit.job.JobSkillId;
 import com.jobfit.job.RequirementType;
+import com.jobfit.job.sync.ExternalJobSyncService;
 import com.jobfit.resume.PdfParserService;
 import java.util.HashSet;
 import java.util.List;
@@ -106,51 +107,63 @@ public class SkillTaxonomySeeder implements ApplicationRunner {
         int addedLinks = 0;
 
         for (Job job : externalJobs) {
-            if (job.getSkills().size() >= MAX_SKILLS_PER_JOB) {
-                continue;
-            }
-            Set<Long> existingSkillIds = new HashSet<>();
-            for (JobSkill js : job.getSkills()) {
-                if (js.getSkill() != null) {
-                    existingSkillIds.add(js.getSkill().getId());
-                }
-            }
-
-            List<Skill> titleMatches = parser.detectSkills(job.getTitle(), catalog);
-            List<Skill> bodyMatches = parser.detectSkills(job.getDescription(), catalog);
             boolean modified = false;
 
-            for (Skill skill : titleMatches) {
-                if (job.getSkills().size() >= MAX_SKILLS_PER_JOB) {
-                    break;
-                }
-                if (existingSkillIds.add(skill.getId())) {
-                    job.getSkills().add(JobSkill.builder()
-                            .id(new JobSkillId(job.getId(), skill.getId()))
-                            .job(job)
-                            .skill(skill)
-                            .requirementType(RequirementType.REQUIRED)
-                            .weight(4)
-                            .build());
-                    modified = true;
-                    addedLinks++;
-                }
+            if (job.getDescription() != null
+                    && (job.getDescription().contains("&amp;") || job.getDescription().contains("&nbsp;"))) {
+                job.setDescription(job.getDescription().replace("&amp;", "&").replace("&nbsp;", " "));
+                modified = true;
             }
 
-            for (Skill skill : bodyMatches) {
-                if (job.getSkills().size() >= MAX_SKILLS_PER_JOB) {
-                    break;
+            int accurateMinExp = ExternalJobSyncService.extractMinExperienceYears(job.getTitle(), job.getDescription());
+            if (!Integer.valueOf(accurateMinExp).equals(job.getMinExperienceYears())) {
+                job.setMinExperienceYears(accurateMinExp);
+                modified = true;
+            }
+
+            if (job.getSkills().size() < MAX_SKILLS_PER_JOB) {
+                Set<Long> existingSkillIds = new HashSet<>();
+                for (JobSkill js : job.getSkills()) {
+                    if (js.getSkill() != null) {
+                        existingSkillIds.add(js.getSkill().getId());
+                    }
                 }
-                if (existingSkillIds.add(skill.getId())) {
-                    job.getSkills().add(JobSkill.builder()
-                            .id(new JobSkillId(job.getId(), skill.getId()))
-                            .job(job)
-                            .skill(skill)
-                            .requirementType(RequirementType.PREFERRED)
-                            .weight(2)
-                            .build());
-                    modified = true;
-                    addedLinks++;
+
+                List<Skill> titleMatches = parser.detectSkills(job.getTitle(), catalog);
+                List<Skill> bodyMatches = parser.detectSkills(job.getDescription(), catalog);
+
+                for (Skill skill : titleMatches) {
+                    if (job.getSkills().size() >= MAX_SKILLS_PER_JOB) {
+                        break;
+                    }
+                    if (existingSkillIds.add(skill.getId())) {
+                        job.getSkills().add(JobSkill.builder()
+                                .id(new JobSkillId(job.getId(), skill.getId()))
+                                .job(job)
+                                .skill(skill)
+                                .requirementType(RequirementType.REQUIRED)
+                                .weight(4)
+                                .build());
+                        modified = true;
+                        addedLinks++;
+                    }
+                }
+
+                for (Skill skill : bodyMatches) {
+                    if (job.getSkills().size() >= MAX_SKILLS_PER_JOB) {
+                        break;
+                    }
+                    if (existingSkillIds.add(skill.getId())) {
+                        job.getSkills().add(JobSkill.builder()
+                                .id(new JobSkillId(job.getId(), skill.getId()))
+                                .job(job)
+                                .skill(skill)
+                                .requirementType(RequirementType.PREFERRED)
+                                .weight(2)
+                                .build());
+                        modified = true;
+                        addedLinks++;
+                    }
                 }
             }
 

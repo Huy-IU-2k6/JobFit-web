@@ -220,7 +220,7 @@ public class ExternalJobSyncService {
                     .workMode(normalizeJobWorkMode(ext.workMode()))
                     .salaryMin(salaryBounds[0])
                     .salaryMax(salaryBounds[1])
-                    .minExperienceYears(estimateExperienceYears(cleanTitle))
+                    .minExperienceYears(extractMinExperienceYears(cleanTitle, cleanDescription))
                     .location(cleanLocation)
                     .status(JobStatus.OPEN)
                     .deadline(deadline)
@@ -625,6 +625,8 @@ public class ExternalJobSyncService {
             doc.select("p, li, h1, h2, h3, h4, div").prepend("\\n");
             String textWithBreaks = doc.text().replace("\\n", "\n");
             plain = HtmlSanitizer.sanitizePlainText(textWithBreaks)
+                    .replace("&amp;", "&")
+                    .replace("&nbsp;", " ")
                     .replaceAll("\\n{3,}", "\n\n")
                     .trim();
         }
@@ -654,21 +656,100 @@ public class ExternalJobSyncService {
         };
     }
 
-    private int estimateExperienceYears(String title) {
-        String lower = title.toLowerCase(Locale.ROOT);
-        if (lower.contains("intern") || lower.contains("fresher") || lower.contains("graduate")) {
+    private static final Pattern EXPLICIT_EXP_PATTERN = Pattern.compile(
+            "(?i)(?:(up\\s+to|less\\s+than)\\s+)?(?:(?:minimum|at\\s+least|min\\.?|over|more\\s+than|with|having|require[ds]?)\\s+)?"
+                    + "(\\d{1,2})\\s*(?:\\+|(?:\\s*(?:-|–|to)\\s*\\d{1,2}))?\\s*(?:years?|yrs?)\\s+(?:of\\s+)?(?:[a-z0-9+/&-]+\\s+){0,4}experience"
+    );
+
+    private static final Pattern EXP_COLON_PATTERN = Pattern.compile(
+            "(?i)experience\\s*(?::|of)\\s*(?:(up\\s+to|less\\s+than)\\s+)?(?:at\\s+least\\s+)?"
+                    + "(\\d{1,2})\\s*(?:\\+|(?:\\s*(?:-|–|to)\\s*\\d{1,2}))?\\s*(?:years?|yrs?)"
+    );
+
+    private static final Pattern ENTRY_LEVEL_SIGNAL = Pattern.compile(
+            "(?i)\\b(?:intern|internship|fresher|fresh\\s+grad(?:uate)?|just\\s+graduated|recent\\s+grad(?:uate)?|"
+                    + "new\\s+grad|currently\\s+studying|are\\s+studying|final[- ]year|undergraduate|"
+                    + "no\\s+(?:prior\\s+)?experience|entry[- ]level|trainee)\\b"
+    );
+
+    private static final Pattern LEADING_COMPANY_SECTION = Pattern.compile(
+            "(?is)^\\s*(?:company\\s+description|about\\s+(?:us|the\\s+company|[a-z0-9 &.,'-]{2,40}group))\\b"
+    );
+
+    private static final Pattern ROLE_BODY_START = Pattern.compile(
+            "(?i)\\b(?:job\\s+description|qualifications|requirements|your\\s+responsibilities)\\b"
+    );
+
+    /**
+     * Extracts minimum required experience years directly from the job description's qualifications
+     * before falling back to explicit seniority titles. Never fabricates experience requirements
+     * for student, fresh-graduate, or Junior roles that do not state a year threshold.
+     */
+    public static int extractMinExperienceYears(String title, String description) {
+        String safeTitle = title == null ? "" : title;
+        String roleText = stripCompanyBoilerplate(description);
+
+        Integer extracted = extractExplicitYears(roleText);
+        if (extracted != null) {
+            return extracted;
+        }
+
+        if (ENTRY_LEVEL_SIGNAL.matcher(safeTitle).find() || ENTRY_LEVEL_SIGNAL.matcher(roleText).find()) {
             return 0;
         }
-        if (lower.contains("junior")) {
-            return 1;
-        }
-        if (lower.contains("staff") || lower.contains("principal") || lower.contains("lead") || lower.contains("architect")) {
+
+        String lowerTitle = safeTitle.toLowerCase(Locale.ROOT);
+        if (lowerTitle.contains("staff") || lowerTitle.contains("principal")
+                || lowerTitle.contains("architect") || lowerTitle.contains("director")) {
             return 5;
         }
-        if (lower.contains("senior") || lower.contains("sr.")) {
+        if (lowerTitle.contains("lead") || lowerTitle.contains("manager")) {
+            return 4;
+        }
+        if (lowerTitle.contains("senior") || lowerTitle.contains("sr.") || lowerTitle.startsWith("sr ")) {
             return 3;
         }
-        return 2;
+        return 0;
+    }
+
+    private static Integer extractExplicitYears(String roleText) {
+        if (roleText.isBlank()) {
+            return null;
+        }
+        Integer minYears = null;
+        for (Pattern pattern : List.of(EXPLICIT_EXP_PATTERN, EXP_COLON_PATTERN)) {
+            Matcher matcher = pattern.matcher(roleText);
+            while (matcher.find()) {
+                String ceilingPhrase = matcher.group(1);
+                int years = Integer.parseInt(matcher.group(2));
+                if (years > 15) {
+                    continue;
+                }
+                int candidate = (ceilingPhrase != null && !ceilingPhrase.isBlank()) ? 0 : years;
+                if (minYears == null || candidate < minYears) {
+                    minYears = candidate;
+                }
+            }
+        }
+        return minYears;
+    }
+
+    private static String stripCompanyBoilerplate(String description) {
+        if (description == null || description.isBlank()) {
+            return "";
+        }
+        String text = description;
+        if (LEADING_COMPANY_SECTION.matcher(text).find()) {
+            Matcher roleStart = ROLE_BODY_START.matcher(text);
+            if (roleStart.find()) {
+                text = text.substring(roleStart.start());
+            }
+        }
+        int trailingCompanyIdx = text.toLowerCase(Locale.ROOT).indexOf("company description");
+        if (trailingCompanyIdx > 40) {
+            text = text.substring(0, trailingCompanyIdx);
+        }
+        return text;
     }
 
     private String buildExternalTaxCode(String companyName) {
