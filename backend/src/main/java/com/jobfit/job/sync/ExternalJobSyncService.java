@@ -14,6 +14,7 @@ import com.jobfit.job.JobStatus;
 import com.jobfit.job.RequirementType;
 import com.jobfit.job.dto.JobResponse;
 import com.jobfit.job.sync.RemotiveApiPayload.RemotiveJobRecord;
+import com.jobfit.resume.PdfParserService;
 import com.jobfit.skill.Skill;
 import com.jobfit.skill.SkillRepository;
 import java.math.BigDecimal;
@@ -103,6 +104,7 @@ public class ExternalJobSyncService {
     private final CompanyRepository companyRepository;
     private final JobRepository jobRepository;
     private final SkillRepository skillRepository;
+    private final PdfParserService pdfParserService;
     private final AuditLogService auditLogService;
     private final Clock clock;
 
@@ -580,43 +582,39 @@ public class ExternalJobSyncService {
             List<Skill> catalogSkills
     ) {
         String joinedTags = tags == null ? "" : String.join(" ", tags);
-        String primaryText = (title + " " + joinedTags).toLowerCase(Locale.ROOT);
-        String secondaryText = description.toLowerCase(Locale.ROOT);
+        String primaryText = title + " " + joinedTags;
 
-        List<JobSkill> matched = new ArrayList<>();
-        for (Skill skill : catalogSkills) {
+        // Reuse the synonym- and boundary-aware PdfParserService matcher for consistent skill tagging.
+        List<Skill> primaryMatches = pdfParserService.detectSkills(primaryText, catalogSkills);
+        List<Skill> secondaryMatches = pdfParserService.detectSkills(description, catalogSkills);
+
+        Map<Long, JobSkill> matched = new LinkedHashMap<>();
+        for (Skill skill : primaryMatches) {
             if (matched.size() >= MAX_SKILLS_PER_JOB) {
                 break;
             }
-            String skillName = skill.getName();
-            if (skillName == null || skillName.isBlank()) {
-                continue;
-            }
-            if (containsWholeSkill(primaryText, skillName)) {
-                matched.add(JobSkill.builder()
-                        .id(new JobSkillId(job.getId(), skill.getId()))
-                        .job(job)
-                        .skill(skill)
-                        .requirementType(RequirementType.REQUIRED)
-                        .weight(4)
-                        .build());
-            } else if (containsWholeSkill(secondaryText, skillName)) {
-                matched.add(JobSkill.builder()
-                        .id(new JobSkillId(job.getId(), skill.getId()))
-                        .job(job)
-                        .skill(skill)
-                        .requirementType(RequirementType.PREFERRED)
-                        .weight(2)
-                        .build());
-            }
+            matched.put(skill.getId(), JobSkill.builder()
+                    .id(new JobSkillId(job.getId(), skill.getId()))
+                    .job(job)
+                    .skill(skill)
+                    .requirementType(RequirementType.REQUIRED)
+                    .weight(4)
+                    .build());
         }
-        job.getSkills().addAll(matched);
+        for (Skill skill : secondaryMatches) {
+            if (matched.size() >= MAX_SKILLS_PER_JOB) {
+                break;
+            }
+            matched.putIfAbsent(skill.getId(), JobSkill.builder()
+                    .id(new JobSkillId(job.getId(), skill.getId()))
+                    .job(job)
+                    .skill(skill)
+                    .requirementType(RequirementType.PREFERRED)
+                    .weight(2)
+                    .build());
+        }
+        job.getSkills().addAll(matched.values());
         return matched.size();
-    }
-
-    private boolean containsWholeSkill(String haystackLower, String skillName) {
-        String pattern = "(?<![a-z0-9])" + Pattern.quote(skillName.toLowerCase(Locale.ROOT)) + "(?![a-z0-9])";
-        return Pattern.compile(pattern).matcher(haystackLower).find();
     }
 
     private String buildCleanDescription(String rawHtml, String sourceLabel, String sourceUrl) {

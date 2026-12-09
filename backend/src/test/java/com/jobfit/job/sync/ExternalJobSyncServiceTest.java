@@ -17,6 +17,7 @@ import com.jobfit.job.JobRepository;
 import com.jobfit.job.JobStatus;
 import com.jobfit.job.RequirementType;
 import com.jobfit.job.sync.RemotiveApiPayload.RemotiveJobRecord;
+import com.jobfit.resume.PdfParserService;
 import com.jobfit.skill.Skill;
 import com.jobfit.skill.SkillCategory;
 import com.jobfit.skill.SkillRepository;
@@ -72,6 +73,7 @@ class ExternalJobSyncServiceTest {
                 companyRepository,
                 jobRepository,
                 skillRepository,
+                new PdfParserService(),
                 auditLogService,
                 FIXED_CLOCK
         );

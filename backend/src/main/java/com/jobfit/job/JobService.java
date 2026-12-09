@@ -51,6 +51,7 @@ public class JobService {
     private final ResumeRepository resumeRepository;
     private final ApplicationRepository applicationRepository;
     private final JobMatchService jobMatchService;
+    private final TfIdfSimilarityService tfIdfSimilarityService;
     private final NotificationService notificationService;
     private final AuditLogService auditLogService;
     private final Clock clock;
@@ -188,10 +189,26 @@ public class JobService {
             }
         }
 
-        record ScoredJob(Job job, MatchResult match, boolean hasDeclaredSkills, int affinityHits) {}
-
-        return openJobs.stream()
+        List<Job> eligibleJobs = openJobs.stream()
                 .filter(job -> !appliedJobIds.contains(job.getId()))
+                .toList();
+        if (eligibleJobs.isEmpty()) {
+            return List.of();
+        }
+
+        // Compute TF-IDF cosine similarity across full CV text (including C++, frameworks, projects) vs job postings.
+        String candidateText = buildResumeDocument(primaryResume);
+        Map<Long, Double> textSimilarities = tfIdfSimilarityService.computeSimilarities(candidateText, eligibleJobs);
+
+        record ScoredJob(
+                Job job,
+                MatchResult match,
+                boolean hasDeclaredSkills,
+                double hybridRankScore,
+                int affinityHits
+        ) {}
+
+        return eligibleJobs.stream()
                 .map(job -> {
                     MatchResult match = primaryResume != null
                             ? computeMatch(job, primaryResume)
@@ -200,11 +217,17 @@ public class JobService {
                     int affinity = (int) job.getSkills().stream()
                             .filter(js -> js.getSkill() != null && savedAffinitySkillIds.contains(js.getSkill().getId()))
                             .count();
-                    return new ScoredJob(job, match, hasSkills, affinity);
+                    double textSim = textSimilarities.getOrDefault(job.getId(), 0.0);
+                    double affinityBonus = Math.min(5.0, affinity * 1.5);
+                    // Hybrid Content-Based score: 70% structured weighted match + 30% TF-IDF text cosine + saved affinity.
+                    double hybridRank = hasSkills
+                            ? 0.70 * match.score().doubleValue() + 0.30 * (textSim * 100.0) + affinityBonus
+                            : 0.40 * match.score().doubleValue() + 0.60 * (textSim * 100.0) + affinityBonus;
+                    return new ScoredJob(job, match, hasSkills, hybridRank, affinity);
                 })
                 .sorted(Comparator
-                        // Prioritize jobs with declared skill requirements over un-tagged roles that default to 100%.
                         .comparing(ScoredJob::hasDeclaredSkills, Comparator.reverseOrder())
+                        .thenComparing(ScoredJob::hybridRankScore, Comparator.reverseOrder())
                         .thenComparing((ScoredJob s) -> s.match().score(), Comparator.reverseOrder())
                         .thenComparing(Comparator.comparingInt(ScoredJob::affinityHits).reversed())
                         .thenComparing(s -> s.job().getCreatedAt(), Comparator.nullsLast(Comparator.reverseOrder())))
@@ -378,6 +401,30 @@ public class JobService {
                 .map(token -> token + "*")
                 .collect(Collectors.joining(" "));
         return query.isBlank() ? null : query;
+    }
+
+    private String buildResumeDocument(Resume resume) {
+        if (resume == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        if (resume.getTitle() != null) {
+            sb.append(resume.getTitle()).append(' ');
+        }
+        if (resume.getSummary() != null) {
+            sb.append(resume.getSummary()).append(' ');
+        }
+        if (resume.getSkills() != null) {
+            resume.getSkills().forEach(rs -> {
+                if (rs.getSkill() != null && rs.getSkill().getName() != null) {
+                    sb.append(rs.getSkill().getName()).append(' ').append(rs.getSkill().getName()).append(' ');
+                }
+            });
+        }
+        if (resume.getParsedText() != null) {
+            sb.append(resume.getParsedText());
+        }
+        return sb.toString();
     }
 
     private Resume findPrimaryResume(Long seekerId) {

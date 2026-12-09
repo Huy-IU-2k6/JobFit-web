@@ -82,6 +82,7 @@ class JobServiceAndCrudTest {
                 resumeRepository,
                 applicationRepository,
                 new JobMatchService(),
+                new TfIdfSimilarityService(),
                 notificationService,
                 auditLogService,
                 FIXED_CLOCK
