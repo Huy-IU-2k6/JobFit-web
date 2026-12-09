@@ -45,7 +45,7 @@ public record JobResponse(
         LocalDateTime updatedAt
 ) {
     private static final Pattern EXTERNAL_SOURCE_URL_PATTERN =
-            Pattern.compile("Source:\\s*[^\\n(]+\\((https?://[^\\s)]+)\\)");
+            Pattern.compile("Source:[^\\n]*\\((https?://[^\\s)]+)\\)");
 
     /**
      * Maps a {@link Job} entity without candidate-specific match score or saved flag.

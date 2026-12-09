@@ -71,3 +71,5 @@ app:
     login-window-minutes: 1
   external-jobs:
     remotive-url: ${REMOTIVE_API_URL:https://remotive.com/api/remote-jobs}
+    greenhouse-base-url: ${GREENHOUSE_API_BASE_URL:https://boards-api.greenhouse.io/v1/boards}
+    arbeitnow-url: ${ARBEITNOW_API_URL:https://www.arbeitnow.com/api/job-board-api}

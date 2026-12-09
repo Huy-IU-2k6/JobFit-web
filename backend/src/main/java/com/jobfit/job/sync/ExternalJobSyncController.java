@@ -17,20 +17,21 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Admin endpoint to import live public IT job postings from the Remotive Public Job API.
+ * Admin endpoint to synchronize live Onsite, Hybrid, and Remote job postings from official
+ * company career pages (Greenhouse) and public job board APIs (Arbeitnow, Remotive).
  */
 @RestController
 @RequestMapping("/api/v1/admin/jobs")
 @RequiredArgsConstructor
 @PreAuthorize("hasRole('ADMIN')")
-@Tag(name = "External Job Sync", description = "Admin third-party public job API synchronization")
+@Tag(name = "External Job Sync", description = "Admin multi-source public job API synchronization")
 public class ExternalJobSyncController {
 
     private final ExternalJobSyncService externalJobSyncService;
 
     @Operation(
-            summary = "Sync live jobs from Remotive Public API (Admin)",
-            description = "Fetches real IT job postings from Remotive, deduplicates by external ID, sanitizes HTML, links matching DB skills, and records an audit entry."
+            summary = "Sync live jobs from official company career boards & public job APIs (Admin)",
+            description = "Fetches real Onsite, Hybrid, and Remote openings from Greenhouse company career pages, Arbeitnow, and Remotive with Country/City and Work Mode filtering."
     )
     @PostMapping("/sync-external")
     public ResponseEntity<ApiResponse<ExternalJobSyncResponse>> syncExternalJobs(
@@ -38,19 +39,28 @@ public class ExternalJobSyncController {
             @AuthenticationPrincipal UserPrincipal principal,
             HttpServletRequest request
     ) {
-        String category = req != null ? req.category() : null;
-        Integer limit = req != null ? req.limit() : null;
-        ExternalJobSyncResponse summary = externalJobSyncService.syncFromRemotive(
-                category,
-                limit,
+        ExternalJobSyncResponse summary = externalJobSyncService.syncExternalJobs(
+                req,
                 principal.getId(),
                 ClientIpResolver.resolve(request)
         );
-        String msg = summary.imported() > 0
-                ? String.format("Imported %d real jobs from %s (%d duplicates skipped).",
-                summary.imported(), summary.source(), summary.skippedDuplicates())
-                : String.format("All %d fetched jobs from %s were already synced.",
-                summary.fetched(), summary.source());
+        String msg;
+        if (summary.imported() > 0) {
+            msg = String.format(
+                    "Imported %d live jobs from %s (%d duplicates skipped).",
+                    summary.imported(), summary.source(), summary.skippedDuplicates()
+            );
+        } else if (summary.matchedFilters() == 0) {
+            msg = String.format(
+                    "No jobs from %s matched the selected location/work mode filter. Try broadening your filter.",
+                    summary.source()
+            );
+        } else {
+            msg = String.format(
+                    "All %d matching jobs from %s were already synced.",
+                    summary.matchedFilters(), summary.source()
+            );
+        }
         return ResponseEntity.ok(ApiResponse.ok(msg, summary));
     }
 }
