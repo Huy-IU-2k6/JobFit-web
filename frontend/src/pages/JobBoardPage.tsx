@@ -6,6 +6,7 @@ import {
   Building2,
   Calendar,
   DollarSign,
+  ExternalLink,
   Filter,
   MapPin,
   Search,
@@ -535,6 +536,17 @@ export function JobBoardPage() {
                     <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
                       {job.jobType.replace('_', ' ')}
                     </span>
+                    {job.externalUrl && (
+                      <a
+                        href={job.externalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-full border border-accent-200 bg-accent-50 px-2.5 py-0.5 text-xs font-semibold text-accent-800 hover:bg-accent-100"
+                      >
+                        Verified Source
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-slate-600 sm:text-sm">

@@ -136,6 +136,7 @@ class ExternalJobSyncServiceTest {
         assertThat(imported.salaryMin()).isEqualByComparingTo("90000.00");
         assertThat(imported.salaryMax()).isEqualByComparingTo("125000.00");
         assertThat(imported.deadline()).isEqualTo(LocalDate.of(2027, 1, 8));
+        assertThat(imported.externalUrl()).isEqualTo("https://remotive.com/remote-jobs/software-dev/senior-java-9001");
         assertThat(imported.description()).doesNotContain("<script>").contains("Build scalable APIs");
         assertThat(imported.skills())
                 .anySatisfy(s -> {

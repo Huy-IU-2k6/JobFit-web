@@ -8,6 +8,7 @@ import {
   Calendar,
   CheckCircle2,
   DollarSign,
+  ExternalLink,
   MapPin,
   Sparkles,
 } from 'lucide-react';
@@ -133,7 +134,19 @@ export function JobDetailPage() {
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-slate-600">
               <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
                 <Building2 className="h-4 w-4 text-brand-700" aria-hidden="true" />
-                {job.companyName ?? 'Company'}
+                {job.companyWebsite && !job.externalUrl ? (
+                  <a
+                    href={job.companyWebsite}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 hover:text-brand-700 hover:underline"
+                  >
+                    {job.companyName ?? 'Company'}
+                    <ExternalLink className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                  </a>
+                ) : (
+                  <span>{job.companyName ?? 'Company'}</span>
+                )}
                 {job.companyVerificationStatus === 'VERIFIED' && (
                   <CheckCircle2 className="h-4 w-4 text-accent-600" aria-label="Verified Company" />
                 )}
@@ -157,7 +170,18 @@ export function JobDetailPage() {
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {job.externalUrl && (
+              <a
+                href={job.externalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-secondary"
+              >
+                <ExternalLink className="h-4 w-4 text-brand-700" aria-hidden="true" />
+                Original Posting
+              </a>
+            )}
             {job.status === 'OPEN' && (
               <>
                 <button type="button" onClick={handleToggleSave} className="btn-secondary">
@@ -209,9 +233,31 @@ export function JobDetailPage() {
         )}
 
         {/* Description */}
-        <section className="space-y-2">
+        <section className="space-y-3">
           <h2 className="text-base font-semibold text-slate-900">Job Description</h2>
-          <div className="whitespace-pre-line text-sm leading-relaxed text-slate-700">{job.description}</div>
+          <div className="whitespace-pre-line text-sm leading-relaxed text-slate-700">
+            {job.externalUrl
+              ? job.description.replace(/\n\nSource:\s*[^\n]+$/, '')
+              : job.description}
+          </div>
+
+          {job.externalUrl && (
+            <div className="flex flex-col gap-2 rounded-xl border border-brand-200 bg-brand-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="text-xs text-slate-700 sm:text-sm">
+                <p className="font-semibold text-brand-900">Verified Live Listing Source</p>
+                <p className="mt-0.5 break-all text-xs text-slate-600">{job.externalUrl}</p>
+              </div>
+              <a
+                href={job.externalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-primary shrink-0 py-2 text-xs"
+              >
+                <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                Verify on Source Site
+              </a>
+            </div>
+          )}
         </section>
       </div>
 

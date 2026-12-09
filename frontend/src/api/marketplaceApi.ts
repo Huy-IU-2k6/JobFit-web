@@ -72,11 +72,13 @@ export interface JobItem {
   companyId: number | null;
   companyName: string | null;
   companyLocation?: string | null;
+  companyWebsite?: string | null;
   companyVerificationStatus?: CompanyVerificationStatus | null;
   employerId?: number | null;
   title: string;
   slug: string;
   description: string;
+  externalUrl?: string | null;
   jobType: JobType;
   workMode: WorkMode;
   salaryMin: number;
