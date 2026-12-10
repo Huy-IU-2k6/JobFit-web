@@ -54,6 +54,9 @@ services:
       MAIL_USERNAME: ${MAIL_USERNAME:-}
       MAIL_PASSWORD: ${MAIL_PASSWORD:-}
       MAIL_ENABLED: ${MAIL_ENABLED:-false}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@jobfit.vn}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Ho_Chi_Minh}
+      INTERVIEW_REMINDER_CRON: ${INTERVIEW_REMINDER_CRON:-0 0 * * * *}
       LOG_DIR: /logs
     ports:
       - "${SERVER_PORT:-8080}:8080"
