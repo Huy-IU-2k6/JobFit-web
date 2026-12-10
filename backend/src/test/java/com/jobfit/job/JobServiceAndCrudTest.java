@@ -13,6 +13,7 @@ import com.jobfit.application.ApplicationRepository;
 import com.jobfit.auth.Role;
 import com.jobfit.auth.User;
 import com.jobfit.auth.UserPrincipal;
+import com.jobfit.auth.UserRepository;
 import com.jobfit.common.exception.BadRequestException;
 import com.jobfit.common.exception.ConflictException;
 import com.jobfit.common.exception.ForbiddenException;
@@ -21,6 +22,7 @@ import com.jobfit.company.CompanyRepository;
 import com.jobfit.company.CompanyVerificationStatus;
 import com.jobfit.job.dto.JobResponse;
 import com.jobfit.job.dto.JobUpsertRequest;
+import com.jobfit.notification.EmailService;
 import com.jobfit.notification.NotificationService;
 import com.jobfit.notification.NotificationType;
 import com.jobfit.resume.Resume;
@@ -66,6 +68,10 @@ class JobServiceAndCrudTest {
     @Mock
     private NotificationService notificationService;
     @Mock
+    private UserRepository userRepository;
+    @Mock
+    private EmailService emailService;
+    @Mock
     private AuditLogService auditLogService;
 
     private JobCrudService jobCrudService;
@@ -85,6 +91,8 @@ class JobServiceAndCrudTest {
                 new TfIdfSimilarityService(),
                 new JobSearchMatcher(),
                 notificationService,
+                userRepository,
+                emailService,
                 auditLogService,
                 FIXED_CLOCK
         );

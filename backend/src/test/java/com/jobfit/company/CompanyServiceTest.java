@@ -12,10 +12,12 @@ import com.jobfit.admin.audit.AuditLogService;
 import com.jobfit.auth.Role;
 import com.jobfit.auth.User;
 import com.jobfit.auth.UserPrincipal;
+import com.jobfit.auth.UserRepository;
 import com.jobfit.common.exception.ConflictException;
 import com.jobfit.common.exception.ForbiddenException;
 import com.jobfit.company.dto.CompanyRequest;
 import com.jobfit.company.dto.CompanyResponse;
+import com.jobfit.notification.EmailService;
 import com.jobfit.notification.NotificationService;
 import com.jobfit.notification.NotificationType;
 import java.util.Optional;
@@ -37,11 +39,18 @@ class CompanyServiceTest {
     @Mock
     private NotificationService notificationService;
 
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private EmailService emailService;
+
     private CompanyService companyService;
 
     @BeforeEach
     void setUp() {
-        companyService = new CompanyService(companyRepository, auditLogService, notificationService);
+        companyService = new CompanyService(
+                companyRepository, auditLogService, notificationService, userRepository, emailService);
     }
 
     @Test

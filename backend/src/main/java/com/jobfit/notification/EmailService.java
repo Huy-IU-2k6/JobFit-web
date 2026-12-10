@@ -60,6 +60,10 @@ public class EmailService {
         this.appBaseUrl = normalizeBaseUrl(appBaseUrl);
     }
 
+    public String getAppBaseUrl() {
+        return appBaseUrl;
+    }
+
     /**
      * Sends a branded notification email asynchronously.
      *
@@ -149,25 +153,82 @@ public class EmailService {
      */
     static String buildHtmlBody(String subject, String plainBody, String icsContent, String baseUrl) {
         String cleanTitle = stripSubjectPrefix(subject);
+        String lowerTitle = cleanTitle.toLowerCase(Locale.ROOT);
         boolean isCancel = "CANCEL".equals(calendarMethod(icsContent))
-                || cleanTitle.toLowerCase(Locale.ROOT).contains("cancel");
-        boolean isInterview = icsContent != null || cleanTitle.toLowerCase(Locale.ROOT).contains("interview");
+                || lowerTitle.contains("cancel");
+        boolean isRejected = lowerTitle.contains("rejected");
+        boolean isCompany = lowerTitle.contains("company");
+        boolean isJobModeration = lowerTitle.contains("job approved") || lowerTitle.contains("job rejected");
+        boolean isVerifyEmail = lowerTitle.contains("verify your email");
+        boolean isNewApplication = lowerTitle.contains("new application");
+        boolean isInterview = icsContent != null || lowerTitle.contains("interview");
 
-        String badgeText = isCancel
-                ? "INTERVIEW CANCELLED"
-                : isInterview ? "INTERVIEW INVITATION" : "APPLICATION UPDATE";
-        String badgeBg = isCancel ? "#FEE2E2" : isInterview ? "#D1FAE5" : "#DBEAFE";
-        String badgeColor = isCancel ? "#991B1B" : isInterview ? "#065F46" : "#1E40AF";
+        String badgeText;
+        String badgeBg;
+        String badgeColor;
+        String ctaUrl;
+        String ctaLabel;
+
+        if (isVerifyEmail) {
+            badgeText = "EMAIL VERIFICATION";
+            badgeBg = "#DBEAFE";
+            badgeColor = "#1E40AF";
+            ctaUrl = extractFirstUrl(plainBody, baseUrl + "/profile");
+            ctaLabel = "Verify Email Address";
+        } else if (isCancel) {
+            badgeText = "INTERVIEW CANCELLED";
+            badgeBg = "#FEE2E2";
+            badgeColor = "#991B1B";
+            ctaUrl = baseUrl + "/candidate/interviews";
+            ctaLabel = "View My Interviews";
+        } else if (isInterview) {
+            badgeText = "INTERVIEW INVITATION";
+            badgeBg = "#D1FAE5";
+            badgeColor = "#065F46";
+            ctaUrl = baseUrl + "/candidate/interviews";
+            ctaLabel = "View My Interviews";
+        } else if (isCompany) {
+            badgeText = isRejected ? "VERIFICATION REJECTED" : "COMPANY VERIFIED";
+            badgeBg = isRejected ? "#FEE2E2" : "#D1FAE5";
+            badgeColor = isRejected ? "#991B1B" : "#065F46";
+            ctaUrl = baseUrl + "/employer/company";
+            ctaLabel = isRejected ? "Review Company Profile" : "Manage My Company";
+        } else if (isJobModeration) {
+            badgeText = isRejected ? "JOB REJECTED" : "JOB APPROVED";
+            badgeBg = isRejected ? "#FEE2E2" : "#D1FAE5";
+            badgeColor = isRejected ? "#991B1B" : "#065F46";
+            ctaUrl = baseUrl + "/employer/jobs";
+            ctaLabel = isRejected ? "Review Job Posting" : "Manage My Jobs";
+        } else if (isNewApplication) {
+            badgeText = "NEW APPLICATION";
+            badgeBg = "#DBEAFE";
+            badgeColor = "#1E40AF";
+            ctaUrl = baseUrl + "/employer/pipeline";
+            ctaLabel = "Review Applicants";
+        } else {
+            badgeText = isRejected ? "APPLICATION UPDATE" : "APPLICATION UPDATE";
+            badgeBg = isRejected ? "#FEE2E2" : "#DBEAFE";
+            badgeColor = isRejected ? "#991B1B" : "#1E40AF";
+            ctaUrl = baseUrl + "/candidate/applications";
+            ctaLabel = "View My Applications";
+        }
 
         Map<String, String> details = extractIcsDetails(icsContent);
-        String ctaUrl = baseUrl + (isInterview ? "/candidate/interviews" : "/notifications");
-        String ctaLabel = isInterview ? "View My Interviews" : "Open JobFit Portal";
 
         StringBuilder paragraphs = new StringBuilder();
         String trimmedBody = plainBody == null ? "" : plainBody.trim();
         for (String line : trimmedBody.split("\\r?\\n+")) {
             String trimmedLine = line.trim();
             if (trimmedLine.isEmpty() || trimmedLine.equalsIgnoreCase("The calendar invite is attached.")) {
+                continue;
+            }
+            if (isVerifyEmail && (trimmedLine.startsWith("http://") || trimmedLine.startsWith("https://"))) {
+                paragraphs.append("<p style=\"margin:0 0 12px 0;font-size:13px;line-height:1.6;color:#64748B;word-break:break-all;\">")
+                        .append("Or copy this link: <a href=\"")
+                        .append(escapeHtml(trimmedLine))
+                        .append("\" style=\"color:#1D4ED8;text-decoration:underline;\">")
+                        .append(escapeHtml(trimmedLine))
+                        .append("</a></p>");
                 continue;
             }
             paragraphs.append("<p style=\"margin:0 0 12px 0;font-size:15px;line-height:1.6;color:#334155;\">")
@@ -305,6 +366,18 @@ public class EmailService {
             return "JobFit Notification";
         }
         return subject.replaceFirst("(?i)^\\[JobFit\\]\\s*", "").trim();
+    }
+
+    private static String extractFirstUrl(String text, String fallback) {
+        if (text == null || text.isBlank()) {
+            return fallback;
+        }
+        for (String line : text.split("\\s+")) {
+            if (line.startsWith("http://") || line.startsWith("https://")) {
+                return line.trim();
+            }
+        }
+        return fallback;
     }
 
     private static String normalizeBaseUrl(String raw) {

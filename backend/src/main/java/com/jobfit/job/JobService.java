@@ -4,6 +4,7 @@ import com.jobfit.admin.audit.AuditLogService;
 import com.jobfit.application.ApplicationRepository;
 import com.jobfit.auth.Role;
 import com.jobfit.auth.UserPrincipal;
+import com.jobfit.auth.UserRepository;
 import com.jobfit.common.HtmlSanitizer;
 import com.jobfit.common.PageResponse;
 import com.jobfit.common.exception.BadRequestException;
@@ -11,6 +12,8 @@ import com.jobfit.common.exception.ConflictException;
 import com.jobfit.common.exception.ForbiddenException;
 import com.jobfit.common.exception.ResourceNotFoundException;
 import com.jobfit.job.dto.JobResponse;
+import com.jobfit.notification.AfterCommit;
+import com.jobfit.notification.EmailService;
 import com.jobfit.notification.NotificationService;
 import com.jobfit.notification.NotificationType;
 import com.jobfit.resume.Resume;
@@ -55,6 +58,8 @@ public class JobService {
     private final TfIdfSimilarityService tfIdfSimilarityService;
     private final JobSearchMatcher jobSearchMatcher;
     private final NotificationService notificationService;
+    private final UserRepository userRepository;
+    private final EmailService emailService;
     private final AuditLogService auditLogService;
     private final Clock clock;
 
@@ -387,14 +392,20 @@ public class JobService {
             job.setStatus(JobStatus.OPEN);
             Job saved = jobRepository.save(job);
             if (employerId != null) {
+                String title = "Job Approved";
+                String message = "Your job '" + saved.getTitle() + "' has been approved and is now OPEN.";
                 notificationService.notify(
                         employerId,
                         NotificationType.JOB_APPROVED,
-                        "Job Approved",
-                        "Your job '" + saved.getTitle() + "' has been approved and is now OPEN.",
+                        title,
+                        message,
                         "JOB",
                         saved.getId()
                 );
+                userRepository.findById(employerId).ifPresent(employer -> {
+                    String recipientEmail = employer.getEmail();
+                    AfterCommit.run(() -> emailService.sendText(recipientEmail, "[JobFit] " + title, message));
+                });
             }
             auditLogService.record(
                     staffId,
@@ -413,14 +424,20 @@ public class JobService {
             Job saved = jobRepository.save(job);
             if (employerId != null) {
                 String detail = cleanReason != null ? " Reason: " + cleanReason : "";
+                String title = "Job Rejected";
+                String message = "Your job '" + saved.getTitle() + "' was rejected." + detail;
                 notificationService.notify(
                         employerId,
                         NotificationType.JOB_REJECTED,
-                        "Job Rejected",
-                        "Your job '" + saved.getTitle() + "' was rejected." + detail,
+                        title,
+                        message,
                         "JOB",
                         saved.getId()
                 );
+                userRepository.findById(employerId).ifPresent(employer -> {
+                    String recipientEmail = employer.getEmail();
+                    AfterCommit.run(() -> emailService.sendText(recipientEmail, "[JobFit] " + title, message));
+                });
             }
             auditLogService.record(
                     staffId,
