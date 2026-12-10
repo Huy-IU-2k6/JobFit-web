@@ -63,4 +63,30 @@ class EmailServiceTest {
         verify(sender).send(any(MimeMessage.class));
         assertThat(service.send(" ", "s", "b", null, null)).isFalse();
     }
+
+    @Test
+    @DisplayName("HTML template renders JobFit branding, structured ICS interview details, and escapes HTML")
+    void htmlTemplateRendersBrandedCardAndEscapesUnsafeInput() {
+        String ics = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\n"
+                + "DESCRIPTION:Role: Senior Java Engineer\\nCompany: TechViet <script>\\nMode: ONLINE\\nWhere: https://meet.google.com/abc-def\r\n"
+                + "LOCATION:https://meet.google.com/abc-def\r\n"
+                + "END:VCALENDAR\r\n";
+
+        String html = EmailService.buildHtmlBody(
+                "[JobFit] Interview scheduled: Senior Java Engineer",
+                "Your interview is confirmed for Sunday 13/12/2026 10:00-11:00.\n\nThe calendar invite is attached.",
+                ics,
+                "https://jobfit.vn"
+        );
+
+        assertThat(html)
+                .contains("JobFit")
+                .contains("INTERVIEW INVITATION")
+                .contains("Interview Details")
+                .contains("Senior Java Engineer")
+                .contains("TechViet &lt;script&gt;")
+                .doesNotContain("<script>")
+                .contains("https://meet.google.com/abc-def")
+                .contains("https://jobfit.vn/candidate/interviews");
+    }
 }
