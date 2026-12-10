@@ -25,8 +25,8 @@ import org.springframework.stereotype.Service;
  * <p>Skill names containing space-separated alternatives (e.g. {@code "HTML5 / CSS3"}, {@code "C# / .NET"}) are split into
  * aliases alongside common technical synonyms and plurals ({@code REST APIs}, {@code C/C++}, {@code OOP}, {@code GitHub}).
  * Boundaries prevent partial false positives ({@code Java} never matches {@code JavaScript}; {@code C} never matches
- * {@code C++} or {@code C#}). Very short aliases (2 characters or fewer, e.g. {@code Go}, {@code C}) are matched
- * case-sensitively to avoid matching ordinary English words.
+ * {@code C++}, {@code C#}, {@code C.}, {@code C-level}, or {@code Grade C}; {@code Go} never matches {@code Go-to};
+ * {@code React} requires capitalization when written without {@code .js}).
  */
 @Slf4j
 @Service
@@ -36,17 +36,29 @@ public class PdfParserService {
     static final int MAX_TEXT_LENGTH = 200_000;
     private static final int SHORT_ALIAS_LENGTH = 2;
 
+    // English words that collide with tech names when written in lowercase prose (e.g. "react quickly").
+    private static final Set<String> CASE_SENSITIVE_ALIASES = Set.of("React", "Swift", "Rust");
+
+    // Non-technical qualifiers that precede standalone "C" in ordinary prose (e.g. "Grade C", "Option C").
+    private static final String C_NON_TECH_PREFIX =
+            "(?i)(?<!\\b(?:grade|option|class|part|section|appendix|vitamin|plan|series|level|track|tier|type|group|category|block|suite|phase|stage|module)\\s{1,3})";
+
     private static final Map<String, List<String>> SKILL_SYNONYMS = Map.ofEntries(
             Map.entry("rest api", List.of("REST API", "REST APIs", "RESTful API", "RESTful APIs", "RESTful")),
             Map.entry("c++", List.of("C++", "C/C++", "CPP")),
-            Map.entry("c", List.of("C", "C/C++")),
+            Map.entry("c", List.of("C", "C/C++", "C programming", "Embedded C", "ANSI C")),
+            Map.entry("go", List.of("Go", "Golang")),
             Map.entry("javascript", List.of("JavaScript", "ECMAScript", "ES6")),
             Map.entry("git", List.of("Git", "GitHub", "GitLab")),
             Map.entry("html5 / css3", List.of("HTML5", "CSS3", "HTML", "CSS")),
             Map.entry("jsp / servlets", List.of("JSP", "Servlet", "Servlets", "Jakarta Servlet")),
             Map.entry("object-oriented programming", List.of("Object-Oriented Programming", "OOP")),
             Map.entry("data structures & algorithms", List.of("Data Structures & Algorithms", "Data Structures", "Algorithms", "DSA")),
-            Map.entry("embedded systems", List.of("Embedded Systems", "Embedded", "Firmware", "RTOS")),
+            Map.entry("embedded systems", List.of(
+                    "Embedded Systems", "Embedded System", "Embedded Software",
+                    "Embedded Firmware", "Embedded Linux", "Embedded C",
+                    "Firmware", "RTOS", "Microcontroller", "Microcontrollers"
+            )),
             Map.entry("microservices", List.of("Microservices", "Microservice")),
             Map.entry("google cloud (gcp)", List.of("Google Cloud", "GCP")),
             Map.entry("api testing (postman)", List.of("Postman", "API Testing")),
@@ -120,10 +132,20 @@ public class PdfParserService {
     }
 
     static Pattern buildPattern(String alias) {
+        // Standalone "C" requires strict guards to avoid "Grade C", "C.", "C-level", "C++", "C#".
+        if ("C".equals(alias)) {
+            return Pattern.compile("(?<![\\p{L}\\p{N}-])" + C_NON_TECH_PREFIX + "(?-i:C)(?![\\p{L}\\p{N}+#.-])");
+        }
+        // Standalone "Go" rejects hyphenated English compounds such as "Go-to" or "Go-live".
+        if ("Go".equals(alias)) {
+            return Pattern.compile("(?<![\\p{L}\\p{N}-])Go(?![\\p{L}\\p{N}+#-])");
+        }
+
         boolean endsWithSymbol = alias.endsWith("+") || alias.endsWith("#");
         String trailingBoundary = endsWithSymbol ? "(?![\\p{L}\\p{N}])" : "(?![\\p{L}\\p{N}+#])";
         String regex = "(?<![\\p{L}\\p{N}])" + Pattern.quote(alias) + trailingBoundary;
-        int flags = alias.length() <= SHORT_ALIAS_LENGTH ? 0 : Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
+        boolean caseSensitive = alias.length() <= SHORT_ALIAS_LENGTH || CASE_SENSITIVE_ALIASES.contains(alias);
+        int flags = caseSensitive ? 0 : Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
         return Pattern.compile(regex, flags);
     }
 

@@ -121,6 +121,25 @@ public class SkillTaxonomySeeder implements ApplicationRunner {
                 modified = true;
             }
 
+            List<Skill> titleMatches = parser.detectSkills(job.getTitle(), catalog);
+            List<Skill> bodyMatches = parser.detectSkills(job.getDescription(), catalog);
+
+            Set<Long> validDetectedSkillIds = new HashSet<>();
+            for (Skill s : titleMatches) {
+                validDetectedSkillIds.add(s.getId());
+            }
+            for (Skill s : bodyMatches) {
+                validDetectedSkillIds.add(s.getId());
+            }
+
+            // Prune stale false-positive skill links on already-synced external jobs (e.g. "embedded in a team", "react quickly").
+            boolean removedStale = job.getSkills().removeIf(
+                    js -> js.getSkill() != null && !validDetectedSkillIds.contains(js.getSkill().getId())
+            );
+            if (removedStale) {
+                modified = true;
+            }
+
             if (job.getSkills().size() < MAX_SKILLS_PER_JOB) {
                 Set<Long> existingSkillIds = new HashSet<>();
                 for (JobSkill js : job.getSkills()) {
@@ -128,9 +147,6 @@ public class SkillTaxonomySeeder implements ApplicationRunner {
                         existingSkillIds.add(js.getSkill().getId());
                     }
                 }
-
-                List<Skill> titleMatches = parser.detectSkills(job.getTitle(), catalog);
-                List<Skill> bodyMatches = parser.detectSkills(job.getDescription(), catalog);
 
                 for (Skill skill : titleMatches) {
                     if (job.getSkills().size() >= MAX_SKILLS_PER_JOB) {
