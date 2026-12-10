@@ -13,6 +13,8 @@ import com.jobfit.common.exception.ConflictException;
 import com.jobfit.common.exception.ForbiddenException;
 import com.jobfit.common.exception.UnauthorizedException;
 import com.jobfit.config.LoginRateLimitService;
+import com.jobfit.notification.AfterCommit;
+import com.jobfit.notification.EmailService;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
@@ -41,6 +43,7 @@ public class AuthService {
     private final JwtService jwtService;
     private final LoginRateLimitService loginRateLimitService;
     private final AuditLogService auditLogService;
+    private final EmailService emailService;
 
     /**
      * Registers a new {@code JOB_SEEKER} or {@code EMPLOYER} account, hashes the password with BCrypt(10),
@@ -91,6 +94,16 @@ public class AuthService {
         registerSnapshot.put("role", savedUser.getRole().name());
         auditLogService.record(savedUser.getId(), "USER", savedUser.getId(), "REGISTER",
                 null, registerSnapshot, clientIp);
+        String verifyUrl = emailService.getAppBaseUrl() + "/verify-email?token=" + rawVerificationToken;
+        String recipientEmail = savedUser.getEmail();
+        String recipientName = savedUser.getFullName();
+        AfterCommit.run(() -> emailService.sendText(
+                recipientEmail,
+                "[JobFit] Verify your email address",
+                "Welcome to JobFit, " + recipientName + "!\n\n"
+                        + "Please verify your email address within 24 hours by clicking the link below:\n\n"
+                        + verifyUrl
+        ));
         log.info("Registered new user id={} role={}", savedUser.getId(), savedUser.getRole());
 
         return issueTokenPair(savedUser);

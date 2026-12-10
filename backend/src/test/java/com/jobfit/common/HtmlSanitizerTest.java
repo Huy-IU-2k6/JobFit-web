@@ -30,6 +30,18 @@ class HtmlSanitizerTest {
     }
 
     @Test
+    @DisplayName("sanitizePlainText preserves line breaks, headings, and bullet formatting while stripping XSS")
+    void preservesMultilineFormatting() {
+        String raw = "## Key Responsibilities\r\n- Build C++ & Java services<script>alert(1)</script>\n- Write unit tests\n\n**Benefits**\nCompetitive salary";
+        String cleaned = HtmlSanitizer.sanitizePlainText(raw);
+
+        assertThat(cleaned).isEqualTo(
+                "## Key Responsibilities\n- Build C++ & Java services\n- Write unit tests\n\n**Benefits**\nCompetitive salary"
+        );
+        assertThat(cleaned).doesNotContain("<script>", "alert");
+    }
+
+    @Test
     @DisplayName("PageResponse computes accurate 1-based from/to bounds for populated and empty pages")
     void computesPageBounds() {
         PageImpl<String> secondPage = new PageImpl<>(

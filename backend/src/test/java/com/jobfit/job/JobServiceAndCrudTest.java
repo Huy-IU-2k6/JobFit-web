@@ -13,6 +13,7 @@ import com.jobfit.application.ApplicationRepository;
 import com.jobfit.auth.Role;
 import com.jobfit.auth.User;
 import com.jobfit.auth.UserPrincipal;
+import com.jobfit.auth.UserRepository;
 import com.jobfit.common.exception.BadRequestException;
 import com.jobfit.common.exception.ConflictException;
 import com.jobfit.common.exception.ForbiddenException;
@@ -21,6 +22,7 @@ import com.jobfit.company.CompanyRepository;
 import com.jobfit.company.CompanyVerificationStatus;
 import com.jobfit.job.dto.JobResponse;
 import com.jobfit.job.dto.JobUpsertRequest;
+import com.jobfit.notification.EmailService;
 import com.jobfit.notification.NotificationService;
 import com.jobfit.notification.NotificationType;
 import com.jobfit.resume.Resume;
@@ -66,6 +68,10 @@ class JobServiceAndCrudTest {
     @Mock
     private NotificationService notificationService;
     @Mock
+    private UserRepository userRepository;
+    @Mock
+    private EmailService emailService;
+    @Mock
     private AuditLogService auditLogService;
 
     private JobCrudService jobCrudService;
@@ -82,7 +88,11 @@ class JobServiceAndCrudTest {
                 resumeRepository,
                 applicationRepository,
                 new JobMatchService(),
+                new TfIdfSimilarityService(),
+                new JobSearchMatcher(),
                 notificationService,
+                userRepository,
+                emailService,
                 auditLogService,
                 FIXED_CLOCK
         );
@@ -164,26 +174,39 @@ class JobServiceAndCrudTest {
                 .skills(List.of(JobSkill.builder().skill(javaSkill).requirementType(RequirementType.REQUIRED).weight(5).build()))
                 .build();
 
+        Job untaggedJob = Job.builder()
+                .id(103L).company(company).title("Intern, Supply Chain")
+                .description("Coordinate warehouse logistics, freight customs, and vendor procurement.")
+                .status(JobStatus.OPEN)
+                .salaryMin(BigDecimal.ZERO).salaryMax(BigDecimal.ZERO)
+                .minExperienceYears(0).deadline(LocalDate.of(2027, 2, 1))
+                .skills(List.of())
+                .build();
+
         Resume resume = Resume.builder()
                 .id(10L).seekerId(50L).yearsOfExperience(3).expectedSalary(BigDecimal.valueOf(2000))
+                .parsedText("Computer Science student skilled in Java, Spring Boot, C++, MySQL, Algorithms.")
                 .skills(List.of(ResumeSkill.builder().skill(javaSkill).build()))
                 .build();
 
         when(jobRepository.findOpenJobsForRecommendation(LocalDate.of(2026, 12, 9)))
-                .thenReturn(List.of(weakMatch, alreadyApplied, strongMatch));
+                .thenReturn(List.of(untaggedJob, weakMatch, alreadyApplied, strongMatch));
         when(applicationRepository.findAppliedJobIdsBySeekerId(50L)).thenReturn(Set.of(102L));
         when(savedJobRepository.findSavedJobIdsBySeekerId(50L)).thenReturn(Set.of());
         when(resumeRepository.findActiveBySeekerId(50L)).thenReturn(List.of(resume));
 
         List<JobResponse> recommended = jobService.recommendJobs(50L);
 
-        assertThat(recommended).extracting(JobResponse::id).containsExactly(100L, 101L);
+        assertThat(recommended).extracting(JobResponse::id).containsExactly(100L, 101L, 103L);
         assertThat(recommended.get(0).matchScore()).isGreaterThan(recommended.get(1).matchScore());
+        // Unrelated Supply Chain job with 0 skills must NOT show an inflated 100% match.
+        assertThat(recommended.get(2).matchScore()).isLessThan(new BigDecimal("50.00"));
     }
 
     @Test
     void buildFulltextBooleanQuerySanitizesSpecialOperators() {
-        assertThat(JobService.buildFulltextBooleanQuery("Java +Spring -C++")).isEqualTo("Java* Spring*");
+        assertThat(JobService.buildFulltextBooleanQuery("Java +Spring -C++")).isEqualTo("+Java* +Spring*");
+        assertThat(JobService.buildFulltextBooleanQuery("software engineer")).isEqualTo("+software* +engineer*");
         assertThat(JobService.buildFulltextBooleanQuery("Go AI")).isNull();
     }
 

@@ -10,6 +10,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Response DTO representing a job posting with its company summary, weighted skill requirements,
@@ -20,11 +22,13 @@ public record JobResponse(
         Long companyId,
         String companyName,
         String companyLocation,
+        String companyWebsite,
         CompanyVerificationStatus companyVerificationStatus,
         Long employerId,
         String title,
         String slug,
         String description,
+        String externalUrl,
         String jobType,
         String workMode,
         BigDecimal salaryMin,
@@ -40,6 +44,9 @@ public record JobResponse(
         LocalDateTime createdAt,
         LocalDateTime updatedAt
 ) {
+    private static final Pattern EXTERNAL_SOURCE_URL_PATTERN =
+            Pattern.compile("Source:[^\\n]*\\((https?://[^\\s)]+)\\)");
+
     /**
      * Maps a {@link Job} entity without candidate-specific match score or saved flag.
      */
@@ -67,11 +74,13 @@ public record JobResponse(
                 company != null ? company.getId() : null,
                 company != null ? company.getName() : null,
                 company != null ? company.getLocation() : null,
+                company != null ? safeHttpUrl(company.getWebsite()) : null,
                 company != null ? company.getVerificationStatus() : null,
                 company != null ? company.getEmployerId() : null,
                 job.getTitle(),
                 job.getSlug(),
                 job.getDescription(),
+                extractExternalUrl(job.getDescription()),
                 job.getJobType(),
                 job.getWorkMode(),
                 job.getSalaryMin(),
@@ -87,5 +96,24 @@ public record JobResponse(
                 job.getCreatedAt(),
                 job.getUpdatedAt()
         );
+    }
+
+    private static String extractExternalUrl(String description) {
+        if (description == null || description.isBlank()) {
+            return null;
+        }
+        Matcher matcher = EXTERNAL_SOURCE_URL_PATTERN.matcher(description);
+        if (matcher.find()) {
+            return safeHttpUrl(matcher.group(1));
+        }
+        return null;
+    }
+
+    private static String safeHttpUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return null;
+        }
+        String trimmed = rawUrl.trim();
+        return (trimmed.startsWith("https://") || trimmed.startsWith("http://")) ? trimmed : null;
     }
 }

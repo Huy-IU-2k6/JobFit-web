@@ -17,6 +17,8 @@ public interface CompanyRepository extends JpaRepository<Company, Long> {
 
     Optional<Company> findByIdAndDeletedFalse(Long id);
 
+    Optional<Company> findByTaxCodeIgnoreCase(String taxCode);
+
     List<Company> findAllByEmployerIdAndDeletedFalseOrderByCreatedAtDesc(Long employerId);
 
     boolean existsByTaxCodeIgnoreCase(String taxCode);

@@ -72,11 +72,13 @@ export interface JobItem {
   companyId: number | null;
   companyName: string | null;
   companyLocation?: string | null;
+  companyWebsite?: string | null;
   companyVerificationStatus?: CompanyVerificationStatus | null;
   employerId?: number | null;
   title: string;
   slug: string;
   description: string;
+  externalUrl?: string | null;
   jobType: JobType;
   workMode: WorkMode;
   salaryMin: number;
@@ -133,8 +135,49 @@ export interface JobSearchParams {
   skillId?: number;
   page?: number;
   size?: PageSizeOption;
-  sortBy?: 'created_at' | 'salaryMax' | 'deadline' | 'title';
+  sortBy?: 'relevance' | 'created_at' | 'salaryMax' | 'deadline' | 'title';
   direction?: 'asc' | 'desc';
+}
+
+export type ExternalJobSource =
+  | 'VIETNAM_COMPANIES'
+  | 'SMARTRECRUITERS'
+  | 'ASHBY'
+  | 'GREENHOUSE'
+  | 'ARBEITNOW'
+  | 'REMOTIVE'
+  | 'ALL';
+
+export type ExternalJobCategory =
+  | 'software-dev'
+  | 'data'
+  | 'devops-sysadmin'
+  | 'qa'
+  | 'product'
+  | 'design'
+  | 'all';
+
+export interface ExternalJobSyncPayload {
+  source: ExternalJobSource;
+  companyBoard?: string;
+  category?: ExternalJobCategory;
+  location?: string;
+  workMode?: '' | WorkMode;
+  limit: number;
+}
+
+export interface ExternalJobSyncResult {
+  source: string;
+  category: string;
+  locationFilter?: string | null;
+  workModeFilter?: string | null;
+  fetched: number;
+  matchedFilters: number;
+  imported: number;
+  skippedDuplicates: number;
+  companiesCreated: number;
+  skillsLinked: number;
+  importedJobs: JobItem[];
 }
 
 function unwrap<T>(payload: ApiResponse<T>): T {
@@ -268,6 +311,16 @@ export const marketplaceApi = {
   },
   async moderateJob(jobId: number, action: 'APPROVE' | 'REJECT', reason?: string): Promise<JobItem> {
     const res = await axiosClient.patch<ApiResponse<JobItem>>(`/jobs/${jobId}/moderate`, { action, reason });
+    return unwrap(res.data);
+  },
+
+  // Admin External Public Job API Sync (Multi-source Vietnam & Global)
+  async syncExternalJobs(payload: ExternalJobSyncPayload): Promise<ExternalJobSyncResult> {
+    const res = await axiosClient.post<ApiResponse<ExternalJobSyncResult>>(
+      '/admin/jobs/sync-external',
+      payload,
+      { timeout: 60_000 },
+    );
     return unwrap(res.data);
   },
 };

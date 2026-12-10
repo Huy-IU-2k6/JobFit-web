@@ -3,6 +3,7 @@ package com.jobfit.company;
 import com.jobfit.admin.audit.AuditLogService;
 import com.jobfit.auth.Role;
 import com.jobfit.auth.UserPrincipal;
+import com.jobfit.auth.UserRepository;
 import com.jobfit.common.HtmlSanitizer;
 import com.jobfit.common.PageResponse;
 import com.jobfit.common.PaginationUtils;
@@ -12,6 +13,8 @@ import com.jobfit.common.exception.ForbiddenException;
 import com.jobfit.common.exception.ResourceNotFoundException;
 import com.jobfit.company.dto.CompanyRequest;
 import com.jobfit.company.dto.CompanyResponse;
+import com.jobfit.notification.AfterCommit;
+import com.jobfit.notification.EmailService;
 import com.jobfit.notification.NotificationService;
 import com.jobfit.notification.NotificationType;
 import java.util.List;
@@ -39,6 +42,8 @@ public class CompanyService {
     private final CompanyRepository companyRepository;
     private final AuditLogService auditLogService;
     private final NotificationService notificationService;
+    private final UserRepository userRepository;
+    private final EmailService emailService;
 
     /**
      * Searches active companies with optional keyword, verification status, sorting, and pagination.
@@ -184,6 +189,10 @@ public class CompanyService {
                     "COMPANY",
                     saved.getId()
             );
+            userRepository.findById(saved.getEmployerId()).ifPresent(employer -> {
+                String recipientEmail = employer.getEmail();
+                AfterCommit.run(() -> emailService.sendText(recipientEmail, "[JobFit] " + title, message));
+            });
         }
 
         return after;

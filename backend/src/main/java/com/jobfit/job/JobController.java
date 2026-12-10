@@ -56,12 +56,15 @@ public class JobController {
             @RequestParam(required = false) Long skillId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
-            @RequestParam(defaultValue = "created_at") String sortBy,
+            @RequestParam(required = false) String sortBy,
             @RequestParam(defaultValue = "desc") String direction,
             @AuthenticationPrincipal UserPrincipal viewer
     ) {
         Integer effectiveMaxExp = maxExp != null ? maxExp : minExp;
-        Pageable pageable = jobService.normalizePageable(page, size, sortBy, direction);
+        String effectiveSortBy = (sortBy != null && !sortBy.isBlank())
+                ? sortBy
+                : (q != null && !q.isBlank() ? "relevance" : "created_at");
+        Pageable pageable = jobService.normalizePageable(page, size, effectiveSortBy, direction);
         PageResponse<JobResponse> result = jobService.searchJobs(
                 q, workMode, jobType, location, minSalary, effectiveMaxExp, skillId, pageable, viewer
         );

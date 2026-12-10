@@ -73,6 +73,16 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     boolean existsBySlugAndIdNot(String slug, Long id);
 
     /**
+     * Loads active jobs synced from external career portals so newly added taxonomy skills
+     * can be linked automatically without resetting existing database data.
+     */
+    @EntityGraph(attributePaths = {"skills", "skills.skill"})
+    @Query("SELECT DISTINCT j FROM Job j WHERE j.deleted = false AND ("
+            + "j.slug LIKE 'sr-%' OR j.slug LIKE 'gh-%' OR j.slug LIKE 'ashby-%' "
+            + "OR j.slug LIKE 'an-%' OR j.slug LIKE 'remotive-%')")
+    List<Job> findAllActiveExternalJobs();
+
+    /**
      * Public Job Board search powered by MySQL 8.0 {@code FULLTEXT INDEX idx_jobs_fulltext}
      * with 6 optional criteria filters. Returns paginated IDs so callers can batch-fetch
      * {@code company} and {@code skills} via {@link #findAllWithDetailsByIdIn} without N+1 queries.
@@ -125,6 +135,56 @@ public interface JobRepository extends JpaRepository<Job, Long> {
             @Param("skillId") Long skillId,
             @Param("today") LocalDate today,
             Pageable pageable
+    );
+
+    /**
+     * Candidate retrieval for keyword-filtered Public Job Board searches using MySQL 8.0
+     * {@code FULLTEXT INDEX idx_jobs_fulltext} (AND boolean mode) plus company and skill matching.
+     * Returned IDs are verified and relevance-ranked by {@link JobSearchMatcher}.
+     */
+    @Query(
+            value = "SELECT j.id FROM jobs j "
+                    + "JOIN companies c ON c.id = j.company_id "
+                    + "WHERE j.is_deleted = 0 "
+                    + "AND j.status = 'OPEN' "
+                    + "AND j.deadline >= :today "
+                    + "AND ("
+                    + "    (:booleanQuery IS NOT NULL AND MATCH(j.title, j.description) AGAINST (:booleanQuery IN BOOLEAN MODE)) "
+                    + "    OR LOWER(j.title) LIKE LOWER(CONCAT('%', :rawKeyword, '%')) "
+                    + "    OR LOWER(j.description) LIKE LOWER(CONCAT('%', :rawKeyword, '%')) "
+                    + "    OR LOWER(c.name) LIKE LOWER(CONCAT('%', :rawKeyword, '%')) "
+                    + "    OR (:primaryToken IS NOT NULL AND ("
+                    + "        LOWER(j.title) LIKE LOWER(CONCAT('%', :primaryToken, '%')) "
+                    + "        OR LOWER(c.name) LIKE LOWER(CONCAT('%', :primaryToken, '%')) "
+                    + "        OR EXISTS ("
+                    + "            SELECT 1 FROM job_skills js2 "
+                    + "            JOIN skills s2 ON s2.id = js2.skill_id "
+                    + "            WHERE js2.job_id = j.id "
+                    + "            AND LOWER(s2.name) LIKE LOWER(CONCAT('%', :primaryToken, '%'))"
+                    + "        )"
+                    + "    ))"
+                    + ") "
+                    + "AND (:workMode IS NULL OR j.work_mode = :workMode) "
+                    + "AND (:jobType IS NULL OR j.job_type = :jobType) "
+                    + "AND (:location IS NULL OR LOWER(j.location) LIKE LOWER(CONCAT('%', :location, '%'))) "
+                    + "AND (:minSalary IS NULL OR j.salary_max >= :minSalary) "
+                    + "AND (:maxExp IS NULL OR j.min_experience_years <= :maxExp) "
+                    + "AND (:skillId IS NULL OR EXISTS ("
+                    + "    SELECT 1 FROM job_skills js WHERE js.job_id = j.id AND js.skill_id = :skillId"
+                    + "))",
+            nativeQuery = true
+    )
+    List<Long> searchPublicJobCandidateIds(
+            @Param("rawKeyword") String rawKeyword,
+            @Param("booleanQuery") String booleanQuery,
+            @Param("primaryToken") String primaryToken,
+            @Param("workMode") String workMode,
+            @Param("jobType") String jobType,
+            @Param("location") String location,
+            @Param("minSalary") BigDecimal minSalary,
+            @Param("maxExp") Integer maxExp,
+            @Param("skillId") Long skillId,
+            @Param("today") LocalDate today
     );
 
     /**

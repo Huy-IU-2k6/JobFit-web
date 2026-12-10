@@ -30,16 +30,20 @@ export function MatchBreakdown({ match, title = 'Match breakdown' }: { match: Ma
         <MatchScoreBadge score={match.score} size="lg" />
       </div>
       <div className="mt-3 space-y-2.5">
-        <Bar label="Skills" weight="60%" value={match.skillMatch} />
-        <Bar label="Experience" weight="25%" value={match.experienceMatch} />
-        <Bar label="Salary fit" weight="15%" value={match.salaryFit} />
+        <Bar label="Skills" weight="weight 60%" value={match.skillMatch} />
+        <Bar label="Experience" weight="weight 25%" value={match.experienceMatch} />
+        <Bar label="Salary fit" weight="weight 15%" value={match.salaryFit} />
       </div>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Matched skills</p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {match.matchedSkills.length === 0 ? (
-              <span className="text-xs text-slate-500">None</span>
+              <span className="text-xs text-slate-500">
+                {match.missingRequiredSkills.length === 0
+                  ? 'No specific skills required by this job'
+                  : 'None'}
+              </span>
             ) : (
               match.matchedSkills.map((s) => (
                 <span key={s} className="rounded-full border border-accent-200 bg-accent-50 px-2 py-0.5 text-xs font-medium text-accent-800">

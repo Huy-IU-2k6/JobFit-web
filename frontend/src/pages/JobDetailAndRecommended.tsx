@@ -8,13 +8,15 @@ import {
   Calendar,
   CheckCircle2,
   DollarSign,
+  ExternalLink,
   MapPin,
   Sparkles,
 } from 'lucide-react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { marketplaceApi, type JobItem } from '@/api/marketplaceApi';
 import { EmptyState } from '@/components/EmptyState';
+import { FormattedDescription } from '@/components/FormattedDescription';
 import { ApplyModal } from '@/components/pipeline/ApplyModal';
 import { MatchBreakdown } from '@/components/pipeline/MatchBreakdown';
 import { SkeletonLoader } from '@/components/SkeletonLoader';
@@ -36,7 +38,22 @@ export function JobDetailPage() {
   const { id } = useParams();
   const { user, isAuthenticated } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const isJobSeeker = isAuthenticated && user?.role === 'JOB_SEEKER';
+
+  const backToJobsUrl = (() => {
+    const state = location.state as { fromSearch?: string } | null;
+    if (state?.fromSearch) {
+      return `/jobs?${state.fromSearch}`;
+    }
+    try {
+      const stored = sessionStorage.getItem('jobfit_job_board_query');
+      if (stored) return `/jobs?${stored}`;
+    } catch {
+      // Ignore storage access errors.
+    }
+    return '/jobs';
+  })();
 
   const [job, setJob] = useState<JobItem | null>(null);
   const [loading, setLoading] = useState(true);
@@ -99,7 +116,7 @@ export function JobDetailPage() {
         title="Job Not Found"
         description={error ?? 'This job posting is no longer available.'}
         action={
-          <Link to="/jobs" className="btn-primary">
+          <Link to={backToJobsUrl} className="btn-primary">
             Back to Job Board
           </Link>
         }
@@ -110,7 +127,7 @@ export function JobDetailPage() {
   return (
     <div className="space-y-5">
       <Link
-        to="/jobs"
+        to={backToJobsUrl}
         className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 hover:underline"
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -133,7 +150,19 @@ export function JobDetailPage() {
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-slate-600">
               <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
                 <Building2 className="h-4 w-4 text-brand-700" aria-hidden="true" />
-                {job.companyName ?? 'Company'}
+                {job.companyWebsite && !job.externalUrl ? (
+                  <a
+                    href={job.companyWebsite}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 hover:text-brand-700 hover:underline"
+                  >
+                    {job.companyName ?? 'Company'}
+                    <ExternalLink className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                  </a>
+                ) : (
+                  <span>{job.companyName ?? 'Company'}</span>
+                )}
                 {job.companyVerificationStatus === 'VERIFIED' && (
                   <CheckCircle2 className="h-4 w-4 text-accent-600" aria-label="Verified Company" />
                 )}
@@ -157,7 +186,18 @@ export function JobDetailPage() {
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {job.externalUrl && (
+              <a
+                href={job.externalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-secondary"
+              >
+                <ExternalLink className="h-4 w-4 text-brand-700" aria-hidden="true" />
+                Original Posting
+              </a>
+            )}
             {job.status === 'OPEN' && (
               <>
                 <button type="button" onClick={handleToggleSave} className="btn-secondary">
@@ -209,9 +249,9 @@ export function JobDetailPage() {
         )}
 
         {/* Description */}
-        <section className="space-y-2">
+        <section className="space-y-3">
           <h2 className="text-base font-semibold text-slate-900">Job Description</h2>
-          <div className="whitespace-pre-line text-sm leading-relaxed text-slate-700">{job.description}</div>
+          <FormattedDescription text={job.description} />
         </section>
       </div>
 

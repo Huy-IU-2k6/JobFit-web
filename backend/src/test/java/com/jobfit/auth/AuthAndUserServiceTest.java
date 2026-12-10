@@ -21,6 +21,7 @@ import com.jobfit.common.exception.ConflictException;
 import com.jobfit.common.exception.ForbiddenException;
 import com.jobfit.common.exception.UnauthorizedException;
 import com.jobfit.config.LoginRateLimitService;
+import com.jobfit.notification.EmailService;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
@@ -49,6 +50,9 @@ class AuthAndUserServiceTest {
     @Mock
     private AuditLogService auditLogService;
 
+    @Mock
+    private EmailService emailService;
+
     private PasswordEncoder passwordEncoder;
     private JwtService jwtService;
     private LoginRateLimitService loginRateLimitService;
@@ -71,7 +75,8 @@ class AuthAndUserServiceTest {
                 passwordEncoder,
                 jwtService,
                 loginRateLimitService,
-                auditLogService
+                auditLogService,
+                emailService
         );
         userService = new UserService(userRepository, refreshTokenRepository, passwordEncoder, auditLogService);
     }
