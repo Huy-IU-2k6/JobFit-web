@@ -2,8 +2,10 @@ package com.jobfit.common;
 
 import com.jobfit.common.exception.ApiException;
 import com.jobfit.common.exception.RateLimitExceededException;
+import com.jobfit.notification.SseDisconnectHandler;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
@@ -35,6 +38,8 @@ public class GlobalExceptionHandler {
 
     @Value("${app.debug-errors:false}")
     private boolean debugErrors;
+
+    private final SseDisconnectHandler sseDisconnectHandler = new SseDisconnectHandler();
 
     /**
      * Handles {@code @Valid} request body validation failures and collects per-field error messages.
@@ -157,6 +162,19 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleMethodNotAllowed(HttpRequestMethodNotSupportedException ex) {
         return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
                 .body(ApiResponse.error("METHOD_NOT_ALLOWED", "HTTP method is not supported for this endpoint."));
+    }
+
+    /**
+     * Suppresses expected client disconnects (e.g. closed SSE browser tabs) without writing to dead sockets.
+     */
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public void handleAsyncRequestNotUsable(AsyncRequestNotUsableException ex, HttpServletRequest request) {
+        sseDisconnectHandler.handleAsyncRequestNotUsable(ex, request);
+    }
+
+    @ExceptionHandler(IOException.class)
+    public ResponseEntity<ApiResponse<Void>> handleIo(IOException ex, HttpServletRequest request) {
+        return sseDisconnectHandler.handleIo(ex, request);
     }
 
     /**
