@@ -134,7 +134,13 @@ function formatSalary(min: number, max: number): string {
  * boilerplate when a Job Description / Qualifications section follows.
  */
 function getCleanSnippet(description: string): string {
-  const withoutSource = description.replace(/\s*Source\s*:[\s\S]*$/i, '').trim();
+  const withoutSource = description
+    .replace(/\s*Source\s*:[\s\S]*$/i, '')
+    .replace(/(?:^|\n)\s*#{1,3}\s+/g, ' ')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (/^\s*(?:company\s+description|about\s+)/i.test(withoutSource)) {
     const roleMatch = withoutSource.match(
       /\b(?:job\s+description|your\s+responsibilities|key\s+responsibilities|what\s+you(?:'ll|\s+will)\s+do|qualifications|requirements)\b/i,

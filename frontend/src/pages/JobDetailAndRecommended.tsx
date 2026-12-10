@@ -16,33 +16,12 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { marketplaceApi, type JobItem } from '@/api/marketplaceApi';
 import { EmptyState } from '@/components/EmptyState';
+import { FormattedDescription } from '@/components/FormattedDescription';
 import { ApplyModal } from '@/components/pipeline/ApplyModal';
 import { MatchBreakdown } from '@/components/pipeline/MatchBreakdown';
 import { SkeletonLoader } from '@/components/SkeletonLoader';
 import { useAuth } from '@/context/AuthContext';
 import { parseApiError } from '@/utils/errorUtils';
-
-const URL_REGEX = /(https?:\/\/[^\s)]+)/g;
-
-function renderTextWithLinks(text: string) {
-  const parts = text.split(URL_REGEX);
-  return parts.map((part, index) => {
-    if (part.startsWith('https://') || part.startsWith('http://')) {
-      return (
-        <a
-          key={`${part}-${index}`}
-          href={part}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="break-all font-medium text-brand-700 underline hover:text-brand-900"
-        >
-          {part}
-        </a>
-      );
-    }
-    return <span key={index}>{part}</span>;
-  });
-}
 
 function formatSalary(min: number, max: number): string {
   const fmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -272,9 +251,7 @@ export function JobDetailPage() {
         {/* Description */}
         <section className="space-y-3">
           <h2 className="text-base font-semibold text-slate-900">Job Description</h2>
-          <div className="whitespace-pre-line text-sm leading-relaxed text-slate-700">
-            {renderTextWithLinks(job.description)}
-          </div>
+          <FormattedDescription text={job.description} />
         </section>
       </div>
 
