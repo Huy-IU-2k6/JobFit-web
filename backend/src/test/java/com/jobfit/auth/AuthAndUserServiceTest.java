@@ -372,4 +372,44 @@ class AuthAndUserServiceTest {
         unverified.setEmailVerified(true);
         assertThat(authService.resendVerificationEmail(20L, "127.0.0.1")).isFalse();
     }
+
+    @Test
+    @DisplayName("loginWithGoogle prevents pre-account takeover by rotating password and revoking sessions on unverified accounts")
+    void loginWithGooglePreventsPreAccountTakeover() {
+        String attackerPassword = "AttackerPassword123!";
+        User preRegistered = User.builder()
+                .id(31L)
+                .email("victim@gmail.com")
+                .passwordHash(passwordEncoder.encode(attackerPassword))
+                .fullName("Victim")
+                .role(Role.JOB_SEEKER)
+                .active(true)
+                .emailVerified(false)
+                .build();
+        when(googleTokenVerifier.verify("victim-google-token"))
+                .thenReturn(new GoogleTokenVerifier.GoogleUserInfo("victim@gmail.com", "Victim", "sub-999"));
+        when(userRepository.findByEmailIgnoreCase("victim@gmail.com")).thenReturn(Optional.of(preRegistered));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AuthResponse response = authService.loginWithGoogle(
+                new GoogleLoginRequest("victim-google-token", null), "127.0.0.1");
+
+        assertThat(response.getUser().isEmailVerified()).isTrue();
+        assertThat(passwordEncoder.matches(attackerPassword, preRegistered.getPasswordHash())).isFalse();
+        verify(refreshTokenRepository).revokeAllActiveByUserId(31L);
+    }
+
+    @Test
+    @DisplayName("email action rate limiter blocks forgot-password and resend-verification after 5 requests per minute")
+    void emailActionRateLimiterBlocksAfterBurst() {
+        for (int i = 0; i < 5; i++) {
+            assertThat(loginRateLimitService.tryConsumeEmailAction("/api/v1/auth/forgot-password", "10.0.0.9"))
+                    .isZero();
+        }
+        assertThat(loginRateLimitService.tryConsumeEmailAction("/api/v1/auth/forgot-password", "10.0.0.9"))
+                .isPositive();
+        // Separate endpoint bucket for resend-verification is tracked independently.
+        assertThat(loginRateLimitService.tryConsumeEmailAction("/api/v1/auth/resend-verification", "10.0.0.9"))
+                .isZero();
+    }
 }

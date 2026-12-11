@@ -383,10 +383,15 @@ public class AuthService {
                 throw new ForbiddenException("This account has been deactivated. Please contact an administrator.");
             }
             if (!user.isEmailVerified()) {
+                // Prevent pre-account takeover: an attacker may have pre-registered this unverified
+                // email with a password they know. Rotate the local password to a random secret and
+                // revoke all existing sessions before trusting Google's verified ownership.
+                user.setPasswordHash(passwordEncoder.encode(TokenHashUtil.generateOpaqueToken(32)));
                 user.setEmailVerified(true);
                 user.setEmailVerificationToken(null);
                 user.setEmailVerificationExpiresAt(null);
                 user = userRepository.save(user);
+                refreshTokenRepository.revokeAllActiveByUserId(user.getId());
             }
             auditLogService.record(user.getId(), "USER", user.getId(), "LOGIN_GOOGLE",
                     null, Map.of("email", user.getEmail(), "provider", "GOOGLE"), clientIp);
