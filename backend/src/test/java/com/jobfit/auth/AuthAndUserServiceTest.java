@@ -11,9 +11,12 @@ import static org.mockito.Mockito.when;
 import com.jobfit.admin.audit.AuditLogService;
 import com.jobfit.auth.dto.AuthResponse;
 import com.jobfit.auth.dto.ChangePasswordRequest;
+import com.jobfit.auth.dto.ForgotPasswordRequest;
+import com.jobfit.auth.dto.GoogleLoginRequest;
 import com.jobfit.auth.dto.LoginRequest;
 import com.jobfit.auth.dto.RefreshTokenRequest;
 import com.jobfit.auth.dto.RegisterRequest;
+import com.jobfit.auth.dto.ResetPasswordRequest;
 import com.jobfit.auth.dto.UpdateProfileRequest;
 import com.jobfit.auth.dto.UserProfileResponse;
 import com.jobfit.common.exception.BadRequestException;
@@ -53,6 +56,9 @@ class AuthAndUserServiceTest {
     @Mock
     private EmailService emailService;
 
+    @Mock
+    private GoogleTokenVerifier googleTokenVerifier;
+
     private PasswordEncoder passwordEncoder;
     private JwtService jwtService;
     private LoginRateLimitService loginRateLimitService;
@@ -76,7 +82,8 @@ class AuthAndUserServiceTest {
                 jwtService,
                 loginRateLimitService,
                 auditLogService,
-                emailService
+                emailService,
+                googleTokenVerifier
         );
         userService = new UserService(userRepository, refreshTokenRepository, passwordEncoder, auditLogService);
     }
@@ -260,5 +267,82 @@ class AuthAndUserServiceTest {
         assertThat(updated.getPhone()).isEqualTo("+84901234567");
         verify(auditLogService).record(eq(7L), eq("USER"), eq(7L), eq("UPDATE_PROFILE"),
                 any(), any(), eq("127.0.0.1"));
+    }
+
+    @Test
+    @DisplayName("loginWithGoogle provisions verified JOB_SEEKER account for first-time Google user")
+    void loginWithGoogleProvisionsNewVerifiedUser() {
+        when(googleTokenVerifier.verify("google-id-token"))
+                .thenReturn(new GoogleTokenVerifier.GoogleUserInfo("alice@gmail.com", "Alice Nguyen", "sub-123"));
+        when(userRepository.findByEmailIgnoreCase("alice@gmail.com")).thenReturn(Optional.empty());
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            u.setId(55L);
+            return u;
+        });
+
+        AuthResponse response = authService.loginWithGoogle(new GoogleLoginRequest("google-id-token", null), "127.0.0.1");
+
+        assertThat(response.getAccessToken()).isNotBlank();
+        assertThat(response.getUser().getEmail()).isEqualTo("alice@gmail.com");
+        assertThat(response.getUser().getRole()).isEqualTo(Role.JOB_SEEKER);
+        assertThat(response.getUser().isEmailVerified()).isTrue();
+        assertThat(response.isVerificationRequired()).isFalse();
+        verify(auditLogService).record(eq(55L), eq("USER"), eq(55L), eq("REGISTER_GOOGLE"),
+                isNull(), any(), eq("127.0.0.1"));
+    }
+
+    @Test
+    @DisplayName("forgotPassword + resetPassword updates password, revokes sessions, and rejects token replay")
+    void resetPasswordIsSingleUseAndRevokesSessions() {
+        User user = User.builder()
+                .id(12L)
+                .email("seeker@jobfit.vn")
+                .passwordHash(passwordEncoder.encode("OldPass123!"))
+                .fullName("Seeker")
+                .role(Role.JOB_SEEKER)
+                .active(true)
+                .emailVerified(true)
+                .build();
+        when(userRepository.findByEmailIgnoreCase("seeker@jobfit.vn")).thenReturn(Optional.of(user));
+        when(userRepository.findById(12L)).thenReturn(Optional.of(user));
+        when(emailService.getAppBaseUrl()).thenReturn("http://localhost");
+
+        authService.requestPasswordReset(new ForgotPasswordRequest("seeker@jobfit.vn"), "127.0.0.1");
+        verify(emailService).sendText(eq("seeker@jobfit.vn"), eq("[JobFit] Reset your password"), any());
+
+        String resetToken = jwtService.generatePasswordResetToken(user);
+        authService.resetPassword(new ResetPasswordRequest(resetToken, "BrandNew123!"), "127.0.0.1");
+
+        assertThat(passwordEncoder.matches("BrandNew123!", user.getPasswordHash())).isTrue();
+        verify(refreshTokenRepository).revokeAllActiveByUserId(12L);
+
+        // Replaying the exact same reset token must fail because passwordHash fingerprint changed.
+        assertThatThrownBy(() -> authService.resetPassword(new ResetPasswordRequest(resetToken, "Another123!"), "127.0.0.1"))
+                .isInstanceOf(BadRequestException.class);
+    }
+
+    @Test
+    @DisplayName("resendVerificationEmail sends fresh token for unverified user and skips verified user")
+    void resendVerificationEmailWorksForUnverifiedOnly() {
+        User unverified = User.builder()
+                .id(20L)
+                .email("newbie@gmail.com")
+                .fullName("Newbie")
+                .role(Role.JOB_SEEKER)
+                .active(true)
+                .emailVerified(false)
+                .build();
+        when(userRepository.findById(20L)).thenReturn(Optional.of(unverified));
+        when(emailService.getAppBaseUrl()).thenReturn("http://localhost");
+
+        boolean sent = authService.resendVerificationEmail(20L, "127.0.0.1");
+
+        assertThat(sent).isTrue();
+        assertThat(unverified.getEmailVerificationToken()).isNotBlank();
+        verify(emailService).sendText(eq("newbie@gmail.com"), eq("[JobFit] Verify your email address"), any());
+
+        unverified.setEmailVerified(true);
+        assertThat(authService.resendVerificationEmail(20L, "127.0.0.1")).isFalse();
     }
 }

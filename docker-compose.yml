@@ -55,6 +55,7 @@ services:
       MAIL_PASSWORD: ${MAIL_PASSWORD:-}
       MAIL_ENABLED: ${MAIL_ENABLED:-false}
       MAIL_FROM: ${MAIL_FROM:-no-reply@jobfit.vn}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Ho_Chi_Minh}
       INTERVIEW_REMINDER_CRON: ${INTERVIEW_REMINDER_CRON:-0 0 * * * *}
       LOG_DIR: /logs

@@ -160,6 +160,8 @@ public class EmailService {
         boolean isCompany = lowerTitle.contains("company");
         boolean isJobModeration = lowerTitle.contains("job approved") || lowerTitle.contains("job rejected");
         boolean isVerifyEmail = lowerTitle.contains("verify your email");
+        boolean isPasswordReset = lowerTitle.contains("reset your password");
+        boolean isPasswordChanged = lowerTitle.contains("password was reset");
         boolean isNewApplication = lowerTitle.contains("new application");
         boolean isInterview = icsContent != null || lowerTitle.contains("interview");
 
@@ -175,6 +177,18 @@ public class EmailService {
             badgeColor = "#1E40AF";
             ctaUrl = extractFirstUrl(plainBody, baseUrl + "/profile");
             ctaLabel = "Verify Email Address";
+        } else if (isPasswordReset) {
+            badgeText = "PASSWORD RESET";
+            badgeBg = "#FEF3C7";
+            badgeColor = "#92400E";
+            ctaUrl = extractFirstUrl(plainBody, baseUrl + "/forgot-password");
+            ctaLabel = "Reset Password";
+        } else if (isPasswordChanged) {
+            badgeText = "SECURITY ALERT";
+            badgeBg = "#D1FAE5";
+            badgeColor = "#065F46";
+            ctaUrl = baseUrl + "/login";
+            ctaLabel = "Sign In to JobFit";
         } else if (isCancel) {
             badgeText = "INTERVIEW CANCELLED";
             badgeBg = "#FEE2E2";
@@ -222,7 +236,8 @@ public class EmailService {
             if (trimmedLine.isEmpty() || trimmedLine.equalsIgnoreCase("The calendar invite is attached.")) {
                 continue;
             }
-            if (isVerifyEmail && (trimmedLine.startsWith("http://") || trimmedLine.startsWith("https://"))) {
+            if ((isVerifyEmail || isPasswordReset)
+                    && (trimmedLine.startsWith("http://") || trimmedLine.startsWith("https://"))) {
                 paragraphs.append("<p style=\"margin:0 0 12px 0;font-size:13px;line-height:1.6;color:#64748B;word-break:break-all;\">")
                         .append("Or copy this link: <a href=\"")
                         .append(escapeHtml(trimmedLine))

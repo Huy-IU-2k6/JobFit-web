@@ -69,6 +69,8 @@ app:
   rate-limit:
     login-max-failed-attempts: 5
     login-window-minutes: 1
+  google:
+    client-id: ${GOOGLE_CLIENT_ID:}
   external-jobs:
     remotive-url: ${REMOTIVE_API_URL:https://remotive.com/api/remote-jobs}
     greenhouse-base-url: ${GREENHOUSE_API_BASE_URL:https://boards-api.greenhouse.io/v1/boards}
