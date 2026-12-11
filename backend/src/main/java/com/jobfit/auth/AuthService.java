@@ -4,6 +4,7 @@ import com.jobfit.admin.audit.AuditLogService;
 import com.jobfit.auth.dto.AuthConfigResponse;
 import com.jobfit.auth.dto.AuthResponse;
 import com.jobfit.auth.dto.ForgotPasswordRequest;
+import com.jobfit.auth.dto.GoogleCompleteRegistrationRequest;
 import com.jobfit.auth.dto.GoogleLoginRequest;
 import com.jobfit.auth.dto.LoginRequest;
 import com.jobfit.auth.dto.LogoutRequest;
@@ -365,39 +366,17 @@ public class AuthService {
         boolean isNewUser = (user == null);
 
         if (isNewUser) {
-            Role targetRole = request.role() == null ? Role.JOB_SEEKER : request.role();
-            if (targetRole != Role.JOB_SEEKER && targetRole != Role.EMPLOYER) {
-                throw new BadRequestException(
-                        "INVALID_REGISTRATION_ROLE",
-                        "Google sign-up is only permitted for JOB_SEEKER or EMPLOYER accounts."
-                );
+            if (request.role() == null) {
+                String signupToken = jwtService.generateGoogleSignupToken(normalizedEmail, googleUser.fullName());
+                log.info("Google user requires onboarding role/profile selection for email={}", normalizedEmail);
+                return AuthResponse.builder()
+                        .needsRegistration(true)
+                        .googleSignupToken(signupToken)
+                        .pendingEmail(normalizedEmail)
+                        .pendingFullName(googleUser.fullName())
+                        .build();
             }
-            String safeName = HtmlSanitizer.sanitizePlainText(googleUser.fullName());
-            if (safeName == null || safeName.length() < 2) {
-                safeName = "JobFit User";
-            }
-            if (safeName.length() > 150) {
-                safeName = safeName.substring(0, 150).trim();
-            }
-            // High-entropy random password keeps local password login locked until explicitly reset.
-            String randomLocalSecret = TokenHashUtil.generateOpaqueToken(32);
-            user = userRepository.save(User.builder()
-                    .email(normalizedEmail)
-                    .passwordHash(passwordEncoder.encode(randomLocalSecret))
-                    .fullName(safeName)
-                    .role(targetRole)
-                    .active(true)
-                    .emailVerified(true)
-                    .build());
-
-            Map<String, Object> registerSnapshot = new LinkedHashMap<>();
-            registerSnapshot.put("email", user.getEmail());
-            registerSnapshot.put("fullName", user.getFullName());
-            registerSnapshot.put("role", user.getRole().name());
-            registerSnapshot.put("provider", "GOOGLE");
-            auditLogService.record(user.getId(), "USER", user.getId(), "REGISTER_GOOGLE",
-                    null, registerSnapshot, clientIp);
-            log.info("Provisioned new user via Google Sign-In id={} role={}", user.getId(), user.getRole());
+            user = provisionGoogleUser(normalizedEmail, googleUser.fullName(), null, request.role(), clientIp);
         } else {
             if (!user.isActive()) {
                 log.warn("Blocked Google login for deactivated user id={} from ip={}", user.getId(), clientIp);
@@ -416,6 +395,80 @@ public class AuthService {
 
         loginRateLimitService.reset(clientIp);
         return issueTokenPair(user);
+    }
+
+    /**
+     * Completes profile and role selection for a first-time Google Sign-In user and issues a JWT session.
+     */
+    @Transactional
+    public AuthResponse completeGoogleRegistration(GoogleCompleteRegistrationRequest request, String clientIp) {
+        Claims claims;
+        try {
+            claims = jwtService.parseAndValidateGoogleSignupToken(request.signupToken().trim());
+        } catch (JwtException | IllegalArgumentException ex) {
+            throw new BadRequestException("INVALID_GOOGLE_SIGNUP_TOKEN",
+                    "Your Google sign-up session has expired. Please click Continue with Google again.");
+        }
+
+        String normalizedEmail = normalizeEmail(jwtService.extractEmail(claims));
+        if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
+            throw new ConflictException("DUPLICATE_EMAIL", "An account with this email address already exists.");
+        }
+
+        User user = provisionGoogleUser(
+                normalizedEmail,
+                request.fullName(),
+                request.phone(),
+                request.role(),
+                clientIp
+        );
+        loginRateLimitService.reset(clientIp);
+        return issueTokenPair(user);
+    }
+
+    private User provisionGoogleUser(
+            String normalizedEmail,
+            String rawFullName,
+            String rawPhone,
+            Role targetRole,
+            String clientIp
+    ) {
+        if (targetRole != Role.JOB_SEEKER && targetRole != Role.EMPLOYER) {
+            throw new BadRequestException(
+                    "INVALID_REGISTRATION_ROLE",
+                    "Google sign-up is only permitted for JOB_SEEKER or EMPLOYER accounts."
+            );
+        }
+        String safeName = HtmlSanitizer.sanitizePlainText(rawFullName);
+        if (safeName == null || safeName.length() < 2) {
+            throw new BadRequestException("Full name contains invalid characters or is too short.");
+        }
+        if (safeName.length() > 150) {
+            safeName = safeName.substring(0, 150).trim();
+        }
+        String safePhone = sanitizeOptionalPhone(rawPhone);
+
+        // High-entropy random password keeps local password login locked until explicitly reset.
+        String randomLocalSecret = TokenHashUtil.generateOpaqueToken(32);
+        User user = userRepository.save(User.builder()
+                .email(normalizedEmail)
+                .passwordHash(passwordEncoder.encode(randomLocalSecret))
+                .fullName(safeName)
+                .phone(safePhone)
+                .role(targetRole)
+                .active(true)
+                .emailVerified(true)
+                .build());
+
+        Map<String, Object> registerSnapshot = new LinkedHashMap<>();
+        registerSnapshot.put("email", user.getEmail());
+        registerSnapshot.put("fullName", user.getFullName());
+        registerSnapshot.put("role", user.getRole().name());
+        registerSnapshot.put("provider", "GOOGLE");
+        auditLogService.record(user.getId(), "USER", user.getId(), "REGISTER_GOOGLE",
+                null, registerSnapshot, clientIp);
+        log.info("Provisioned new user via Google Sign-In id={} role={}", user.getId(), user.getRole());
+        return user;
     }
 
     private AuthResponse issueTokenPair(User user) {

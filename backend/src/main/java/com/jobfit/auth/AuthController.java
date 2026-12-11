@@ -3,6 +3,7 @@ package com.jobfit.auth;
 import com.jobfit.auth.dto.AuthConfigResponse;
 import com.jobfit.auth.dto.AuthResponse;
 import com.jobfit.auth.dto.ForgotPasswordRequest;
+import com.jobfit.auth.dto.GoogleCompleteRegistrationRequest;
 import com.jobfit.auth.dto.GoogleLoginRequest;
 import com.jobfit.auth.dto.LoginRequest;
 import com.jobfit.auth.dto.LogoutRequest;
@@ -114,13 +115,30 @@ public class AuthController {
      * Authenticates or registers a user using a verified Google Identity Services ID token.
      */
     @PostMapping("/google")
-    @Operation(summary = "Sign in or register using a Google OAuth ID token")
+    @Operation(summary = "Sign in using a Google OAuth ID token (returns onboarding token if account is new)")
     public ResponseEntity<ApiResponse<AuthResponse>> loginWithGoogle(
             @Valid @RequestBody GoogleLoginRequest request,
             HttpServletRequest servletRequest
     ) {
         AuthResponse response = authService.loginWithGoogle(request, ClientIpResolver.resolve(servletRequest));
-        return ResponseEntity.ok(ApiResponse.ok("Google sign-in successful.", response));
+        String message = response.isNeedsRegistration()
+                ? "Please select your role and complete your profile to finish registration."
+                : "Google sign-in successful.";
+        return ResponseEntity.ok(ApiResponse.ok(message, response));
+    }
+
+    /**
+     * Completes profile and role selection for a first-time Google Sign-In user.
+     */
+    @PostMapping("/google/complete")
+    @Operation(summary = "Complete Google Sign-In registration with role and profile details")
+    public ResponseEntity<ApiResponse<AuthResponse>> completeGoogleRegistration(
+            @Valid @RequestBody GoogleCompleteRegistrationRequest request,
+            HttpServletRequest servletRequest
+    ) {
+        AuthResponse response = authService.completeGoogleRegistration(request, ClientIpResolver.resolve(servletRequest));
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Account created and signed in with Google.", response));
     }
 
     /**

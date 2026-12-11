@@ -12,6 +12,7 @@ import com.jobfit.admin.audit.AuditLogService;
 import com.jobfit.auth.dto.AuthResponse;
 import com.jobfit.auth.dto.ChangePasswordRequest;
 import com.jobfit.auth.dto.ForgotPasswordRequest;
+import com.jobfit.auth.dto.GoogleCompleteRegistrationRequest;
 import com.jobfit.auth.dto.GoogleLoginRequest;
 import com.jobfit.auth.dto.LoginRequest;
 import com.jobfit.auth.dto.RefreshTokenRequest;
@@ -270,24 +271,50 @@ class AuthAndUserServiceTest {
     }
 
     @Test
-    @DisplayName("loginWithGoogle provisions verified JOB_SEEKER account for first-time Google user")
-    void loginWithGoogleProvisionsNewVerifiedUser() {
+    @DisplayName("loginWithGoogle returns onboarding signup token for new user, then completeGoogleRegistration creates account with chosen role and profile")
+    void loginWithGoogleTwoStepOnboardingCreatesAccountWithSelectedRole() {
         when(googleTokenVerifier.verify("google-id-token"))
                 .thenReturn(new GoogleTokenVerifier.GoogleUserInfo("alice@gmail.com", "Alice Nguyen", "sub-123"));
         when(userRepository.findByEmailIgnoreCase("alice@gmail.com")).thenReturn(Optional.empty());
+
+        AuthResponse step1 = authService.loginWithGoogle(new GoogleLoginRequest("google-id-token", null), "127.0.0.1");
+
+        assertThat(step1.isNeedsRegistration()).isTrue();
+        assertThat(step1.getAccessToken()).isNull();
+        assertThat(step1.getGoogleSignupToken()).isNotBlank();
+        assertThat(step1.getPendingEmail()).isEqualTo("alice@gmail.com");
+        assertThat(step1.getPendingFullName()).isEqualTo("Alice Nguyen");
+
+        when(userRepository.existsByEmailIgnoreCase("alice@gmail.com")).thenReturn(false);
         when(userRepository.save(any(User.class))).thenAnswer(inv -> {
             User u = inv.getArgument(0);
             u.setId(55L);
             return u;
         });
 
-        AuthResponse response = authService.loginWithGoogle(new GoogleLoginRequest("google-id-token", null), "127.0.0.1");
+        // Privileged roles must be rejected during public Google onboarding.
+        assertThatThrownBy(() -> authService.completeGoogleRegistration(
+                new GoogleCompleteRegistrationRequest(step1.getGoogleSignupToken(), Role.ADMIN, "Alice", null),
+                "127.0.0.1"
+        )).isInstanceOf(BadRequestException.class);
 
-        assertThat(response.getAccessToken()).isNotBlank();
-        assertThat(response.getUser().getEmail()).isEqualTo("alice@gmail.com");
-        assertThat(response.getUser().getRole()).isEqualTo(Role.JOB_SEEKER);
-        assertThat(response.getUser().isEmailVerified()).isTrue();
-        assertThat(response.isVerificationRequired()).isFalse();
+        AuthResponse step2 = authService.completeGoogleRegistration(
+                new GoogleCompleteRegistrationRequest(
+                        step1.getGoogleSignupToken(),
+                        Role.EMPLOYER,
+                        "Alice HR",
+                        "+84901234567"
+                ),
+                "127.0.0.1"
+        );
+
+        assertThat(step2.isNeedsRegistration()).isFalse();
+        assertThat(step2.getAccessToken()).isNotBlank();
+        assertThat(step2.getUser().getEmail()).isEqualTo("alice@gmail.com");
+        assertThat(step2.getUser().getFullName()).isEqualTo("Alice HR");
+        assertThat(step2.getUser().getPhone()).isEqualTo("+84901234567");
+        assertThat(step2.getUser().getRole()).isEqualTo(Role.EMPLOYER);
+        assertThat(step2.getUser().isEmailVerified()).isTrue();
         verify(auditLogService).record(eq(55L), eq("USER"), eq(55L), eq("REGISTER_GOOGLE"),
                 isNull(), any(), eq("127.0.0.1"));
     }

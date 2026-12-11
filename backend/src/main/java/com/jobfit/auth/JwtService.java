@@ -25,9 +25,12 @@ public class JwtService {
     private static final String CLAIM_ROLE = "role";
     private static final String CLAIM_TOKEN_TYPE = "type";
     private static final String CLAIM_PASSWORD_HASH_FP = "pwh";
+    private static final String CLAIM_FULL_NAME = "name";
     private static final String TYPE_ACCESS = "ACCESS";
     private static final String TYPE_PASSWORD_RESET = "PASSWORD_RESET";
+    private static final String TYPE_GOOGLE_SIGNUP = "GOOGLE_SIGNUP";
     private static final long PASSWORD_RESET_TTL_MS = 30L * 60L * 1000L;
+    private static final long GOOGLE_SIGNUP_TTL_MS = 15L * 60L * 1000L;
     private static final int MIN_SECRET_BYTES = 32;
 
     private final JwtProperties jwtProperties;
@@ -148,6 +151,41 @@ public class JwtService {
             return "";
         }
         return TokenHashUtil.sha256Hex(passwordHash).substring(0, 16);
+    }
+
+    /**
+     * Generates a 15-minute signed onboarding token carrying a verified Google email so a first-time
+     * Google user can select their role and complete profile details before account creation.
+     */
+    public String generateGoogleSignupToken(String email, String fullName) {
+        Instant now = Instant.now();
+        Instant expiry = now.plusMillis(GOOGLE_SIGNUP_TTL_MS);
+
+        return Jwts.builder()
+                .subject(email)
+                .claim(CLAIM_FULL_NAME, fullName == null ? "" : fullName)
+                .claim(CLAIM_TOKEN_TYPE, TYPE_GOOGLE_SIGNUP)
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(expiry))
+                .signWith(getSigningKey(), Jwts.SIG.HS256)
+                .compact();
+    }
+
+    /**
+     * Parses and verifies a Google onboarding signup token.
+     */
+    public Claims parseAndValidateGoogleSignupToken(String token) {
+        Claims claims = Jwts.parser()
+                .verifyWith(getSigningKey())
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
+
+        String tokenType = claims.get(CLAIM_TOKEN_TYPE, String.class);
+        if (!TYPE_GOOGLE_SIGNUP.equals(tokenType)) {
+            throw new JwtException("Invalid Google signup token type");
+        }
+        return claims;
     }
 
     /**
