@@ -5,9 +5,11 @@ import { AuthProvider } from '@/context/AuthContext';
 import { NotificationProvider } from '@/context/NotificationContext';
 import { AdminUsersPage } from '@/pages/admin/AdminUsersPage';
 import { AuditLogsPage } from '@/pages/admin/AuditLogsPage';
+import { ForgotPasswordPage } from '@/pages/auth/ForgotPasswordPage';
 import { LoginPage } from '@/pages/auth/LoginPage';
 import { ProfilePage } from '@/pages/auth/ProfilePage';
 import { RegisterPage } from '@/pages/auth/RegisterPage';
+import { ResetPasswordPage } from '@/pages/auth/ResetPasswordPage';
 import { VerifyEmailPage } from '@/pages/auth/VerifyEmailPage';
 import { MyApplicationsPage } from '@/pages/candidate/MyApplicationsPage';
 import { MyInterviewsPage } from '@/pages/candidate/MyInterviewsPage';
@@ -37,6 +39,8 @@ export function App() {
           {/* Public Auth Routes */}
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
 
           {/* Main Responsive Application Shell */}

@@ -11,13 +11,14 @@ import {
 import toast from 'react-hot-toast';
 import { authApi } from '@/api/authApi';
 import { tokenStorage } from '@/api/tokenStorage';
-import type { AuthResponse, LoginPayload, RegisterPayload, UserProfile } from '@/types';
+import type { AuthResponse, LoginPayload, RegisterPayload, Role, UserProfile } from '@/types';
 
 interface AuthContextValue {
   user: UserProfile | null;
   isAuthenticated: boolean;
   isInitializing: boolean;
   login: (payload: LoginPayload) => Promise<AuthResponse>;
+  loginWithGoogle: (idToken: string, role?: Role) => Promise<AuthResponse>;
   register: (payload: RegisterPayload) => Promise<AuthResponse>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<UserProfile | null>;
@@ -86,6 +87,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return authData;
   }, []);
 
+  const loginWithGoogle = useCallback(async (idToken: string, role?: Role): Promise<AuthResponse> => {
+    const authData = await authApi.loginWithGoogle(idToken, role);
+    expiredNotifiedRef.current = false;
+    tokenStorage.setSession(authData.accessToken, authData.refreshToken, authData.user);
+    setUser(authData.user);
+    return authData;
+  }, []);
+
   const register = useCallback(async (payload: RegisterPayload): Promise<AuthResponse> => {
     const authData = await authApi.register(payload);
     expiredNotifiedRef.current = false;
@@ -130,12 +139,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAuthenticated: Boolean(user),
       isInitializing,
       login,
+      loginWithGoogle,
       register,
       logout,
       refreshProfile,
       updateCurrentUser,
     }),
-    [user, isInitializing, login, register, logout, refreshProfile, updateCurrentUser],
+    [user, isInitializing, login, loginWithGoogle, register, logout, refreshProfile, updateCurrentUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

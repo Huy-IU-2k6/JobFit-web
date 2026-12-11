@@ -4,18 +4,38 @@ import type {
   ChangePasswordPayload,
   LoginPayload,
   RegisterPayload,
+  Role,
   UpdateProfilePayload,
   UserProfile,
 } from '@/types';
 import { axiosClient } from './axiosClient';
 
+export interface AuthConfig {
+  googleEnabled: boolean;
+  googleClientId: string | null;
+}
+
 /**
  * REST client for authentication and self-service user profile endpoints (/auth and /users/me).
  */
 export const authApi = {
+  async getAuthConfig(): Promise<AuthConfig> {
+    const { data } = await axiosClient.get<ApiResponse<AuthConfig>>('/auth/config');
+    return data.data ?? { googleEnabled: false, googleClientId: null };
+  },
+
   async login(payload: LoginPayload): Promise<AuthResponse> {
     const { data } = await axiosClient.post<ApiResponse<AuthResponse>>('/auth/login', payload);
     if (!data.data) throw new Error('Empty login response from server.');
+    return data.data;
+  },
+
+  async loginWithGoogle(idToken: string, role?: Role): Promise<AuthResponse> {
+    const { data } = await axiosClient.post<ApiResponse<AuthResponse>>('/auth/google', {
+      idToken,
+      ...(role ? { role } : {}),
+    });
+    if (!data.data) throw new Error('Empty Google login response from server.');
     return data.data;
   },
 
@@ -32,6 +52,24 @@ export const authApi = {
   async verifyEmail(token: string): Promise<string> {
     const { data } = await axiosClient.get<ApiResponse<void>>('/auth/verify-email', {
       params: { token },
+    });
+    return data.message;
+  },
+
+  async resendVerification(): Promise<string> {
+    const { data } = await axiosClient.post<ApiResponse<void>>('/auth/resend-verification');
+    return data.message;
+  },
+
+  async forgotPassword(email: string): Promise<string> {
+    const { data } = await axiosClient.post<ApiResponse<void>>('/auth/forgot-password', { email });
+    return data.message;
+  },
+
+  async resetPassword(token: string, newPassword: string): Promise<string> {
+    const { data } = await axiosClient.post<ApiResponse<void>>('/auth/reset-password', {
+      token,
+      newPassword,
     });
     return data.message;
   },
