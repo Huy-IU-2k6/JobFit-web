@@ -19,7 +19,6 @@ import com.jobfit.notification.NotificationType;
 import com.jobfit.resume.Resume;
 import com.jobfit.resume.ResumeRepository;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Comparator;
@@ -177,14 +176,11 @@ public class JobService {
         Resume primaryResume = (viewer != null && viewer.getRole() == Role.JOB_SEEKER)
                 ? findPrimaryResume(viewer.getId())
                 : null;
-        Map<Long, Double> textSimilarities = (primaryResume != null && !pageJobs.isEmpty())
-                ? tfIdfSimilarityService.computeSimilarities(buildResumeDocument(primaryResume), pageJobs)
-                : Map.of();
 
         List<JobResponse> ordered = pageJobs.stream()
                 .map(job -> {
                     MatchResult match = primaryResume != null
-                            ? computeMatch(job, primaryResume, textSimilarities.getOrDefault(job.getId(), 0.0))
+                            ? jobMatchService.calculate(job, primaryResume)
                             : null;
                     return JobResponse.from(job, match, savedJobIds.contains(job.getId()));
                 })
@@ -218,9 +214,7 @@ public class JobService {
             isSaved = savedJobRepository.existsBySeekerIdAndJobId(viewer.getId(), id);
             Resume primaryResume = findPrimaryResume(viewer.getId());
             if (primaryResume != null) {
-                Map<Long, Double> textSim = tfIdfSimilarityService.computeSimilarities(
-                        buildResumeDocument(primaryResume), List.of(job));
-                matchResult = computeMatch(job, primaryResume, textSim.getOrDefault(job.getId(), 0.0));
+                matchResult = jobMatchService.calculate(job, primaryResume);
             }
         }
 
@@ -262,8 +256,8 @@ public class JobService {
             return List.of();
         }
 
-        // Compute TF-IDF cosine similarity across full CV text (including C++, frameworks, projects) vs job postings.
-        String candidateText = buildResumeDocument(primaryResume);
+        // Compute corpus-wide TF-IDF cosine similarity across full CV text vs job postings for hybrid ranking.
+        String candidateText = JobMatchService.buildResumeDocument(primaryResume);
         Map<Long, Double> textSimilarities = tfIdfSimilarityService.computeSimilarities(candidateText, eligibleJobs);
 
         record ScoredJob(
@@ -278,7 +272,7 @@ public class JobService {
                 .map(job -> {
                     double textSim = textSimilarities.getOrDefault(job.getId(), 0.0);
                     MatchResult match = primaryResume != null
-                            ? computeMatch(job, primaryResume, textSim)
+                            ? jobMatchService.calculate(job, primaryResume)
                             : jobMatchService.calculate(job, Set.of(), 0, null);
                     boolean hasSkills = job.getSkills() != null && !job.getSkills().isEmpty();
                     int affinity = (int) job.getSkills().stream()
@@ -548,69 +542,9 @@ public class JobService {
     private record RankedJob(Job job, double relevanceScore) {
     }
 
-    private String buildResumeDocument(Resume resume) {
-        if (resume == null) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        if (resume.getTitle() != null) {
-            sb.append(resume.getTitle()).append(' ');
-        }
-        if (resume.getSummary() != null) {
-            sb.append(resume.getSummary()).append(' ');
-        }
-        if (resume.getSkills() != null) {
-            resume.getSkills().forEach(rs -> {
-                if (rs.getSkill() != null && rs.getSkill().getName() != null) {
-                    sb.append(rs.getSkill().getName()).append(' ').append(rs.getSkill().getName()).append(' ');
-                }
-            });
-        }
-        if (resume.getParsedText() != null) {
-            sb.append(resume.getParsedText());
-        }
-        return sb.toString();
-    }
-
     private Resume findPrimaryResume(Long seekerId) {
         List<Resume> resumes = resumeRepository.findActiveBySeekerId(seekerId);
         return resumes.isEmpty() ? null : resumes.get(0);
-    }
-
-    private MatchResult computeMatch(Job job, Resume resume, double textSimilarity) {
-        Set<Long> resumeSkillIds = resume.getSkills() == null
-                ? Set.of()
-                : resume.getSkills().stream()
-                        .filter(rs -> rs.getSkill() != null)
-                        .map(rs -> rs.getSkill().getId())
-                        .collect(Collectors.toSet());
-        MatchResult base = jobMatchService.calculate(
-                job,
-                resumeSkillIds,
-                resume.getYearsOfExperience(),
-                resume.getExpectedSalary()
-        );
-        // When a job declares no structured skills (e.g. non-IT Supply Chain roles), replace the
-        // default 100% skill component with real TF-IDF text similarity so unrelated jobs never show 100%.
-        boolean hasDeclaredSkills = job.getSkills() != null && !job.getSkills().isEmpty();
-        if (!hasDeclaredSkills) {
-            double semanticSkillMatch = Math.min(1.0, Math.max(0.0, textSimilarity * 2.0));
-            double roundedSemantic = BigDecimal.valueOf(semanticSkillMatch)
-                    .setScale(4, RoundingMode.HALF_UP)
-                    .doubleValue();
-            double raw = 100.0 * (0.60 * semanticSkillMatch + 0.25 * base.experienceMatch() + 0.15 * base.salaryFit());
-            BigDecimal adjustedScore = BigDecimal.valueOf(Math.min(100.0, Math.max(0.0, raw)))
-                    .setScale(2, RoundingMode.HALF_UP);
-            return new MatchResult(
-                    adjustedScore,
-                    roundedSemantic,
-                    base.experienceMatch(),
-                    base.salaryFit(),
-                    base.matchedSkills(),
-                    base.missingRequiredSkills()
-            );
-        }
-        return base;
     }
 
     private String emptyToNull(String val) {

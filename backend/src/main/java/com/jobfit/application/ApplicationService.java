@@ -92,8 +92,7 @@ public class ApplicationService {
             throw new ConflictException("DUPLICATE_APPLICATION", "You have already applied to this job.");
         }
 
-        MatchResult match = jobMatchService.calculate(job, resume.skillIds(),
-                resume.getYearsOfExperience(), resume.getExpectedSalary());
+        MatchResult match = jobMatchService.calculate(job, resume);
         User seeker = userRepository.getReferenceById(principal.getId());
         Application saved = applicationRepository.save(Application.builder()
                 .job(job)
@@ -129,8 +128,7 @@ public class ApplicationService {
     public MatchResult previewMatch(UserPrincipal principal, Long jobId, Long resumeId) {
         Job job = loadJob(jobId);
         Resume resume = resumeService.getOwnedResume(principal, resumeId);
-        return jobMatchService.calculate(job, resume.skillIds(), resume.getYearsOfExperience(),
-                resume.getExpectedSalary());
+        return jobMatchService.calculate(job, resume);
     }
 
     /**
@@ -174,8 +172,7 @@ public class ApplicationService {
         Actor viewer = resolveViewer(principal, application);
         Job job = jobRepository.findWithSkillsById(application.getJob().getId()).orElse(application.getJob());
         Resume resume = application.getResume();
-        MatchResult match = jobMatchService.calculate(job, resume.skillIds(), resume.getYearsOfExperience(),
-                resume.getExpectedSalary());
+        MatchResult match = jobMatchService.calculate(job, resume);
         return new ApplicationDetailResponse(toResponse(application, viewer), timeline(applicationId), match);
     }
 

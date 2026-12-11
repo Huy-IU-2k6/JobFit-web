@@ -5,14 +5,11 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.Locale;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 
 /**
@@ -25,16 +22,13 @@ import org.springframework.web.context.request.async.AsyncRequestNotUsableExcept
  * stack trace. A disconnect is expected, so it is logged at DEBUG and no body is written.</p>
  */
 @Slf4j
-@RestControllerAdvice
-@Order(Ordered.HIGHEST_PRECEDENCE)
+@Component
 public class SseDisconnectHandler {
 
-    @ExceptionHandler(AsyncRequestNotUsableException.class)
     public void handleAsyncRequestNotUsable(AsyncRequestNotUsableException ex, HttpServletRequest request) {
         log.debug("Client disconnected from [{} {}]: {}", request.getMethod(), request.getRequestURI(), ex.getMessage());
     }
 
-    @ExceptionHandler(IOException.class)
     public ResponseEntity<ApiResponse<Void>> handleIo(IOException ex, HttpServletRequest request) {
         if (isClientDisconnect(ex) || isEventStream(request)) {
             log.debug("Client disconnected from [{} {}]: {}", request.getMethod(), request.getRequestURI(), ex.getMessage());

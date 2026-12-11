@@ -37,14 +37,12 @@ export function formatDateTime(isoString: string | null | undefined): string {
 }
 
 /**
- * Formats an ISO timestamp into a concise date string (e.g. "07 Dec 2026").
+ * Formats an ISO timestamp from business-clock {@code LocalDateTime} (Asia/Ho_Chi_Minh)
+ * into a concise date string (e.g. "10 Dec 2026") without shifting it as UTC.
  */
 export function formatDate(isoString: string | null | undefined): string {
   if (!isoString) return '—';
-  const normalized = isoString.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(isoString)
-    ? isoString
-    : `${isoString}Z`;
-  const date = new Date(normalized);
+  const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return isoString;
   return new Intl.DateTimeFormat('en-GB', {
     year: 'numeric',

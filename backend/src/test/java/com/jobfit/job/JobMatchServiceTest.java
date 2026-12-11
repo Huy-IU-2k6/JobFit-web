@@ -2,6 +2,7 @@ package com.jobfit.job;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.jobfit.resume.Resume;
 import com.jobfit.skill.Skill;
 import com.jobfit.skill.SkillCategory;
 import java.math.BigDecimal;
@@ -100,5 +101,30 @@ class JobMatchServiceTest {
 
         assertThat(result.score()).isEqualByComparingTo("15.00");
         assertThat(result.matchedSkills()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Skill-less jobs with resume text use consistent pairwise TF-IDF fallback across Job Detail and Apply")
+    void skillLessJobWithResumeTextUsesTfIdfFallbackConsistently() {
+        Job supplyChain = Job.builder()
+                .id(3L)
+                .title("Intern, Supply Chain")
+                .description("Coordinate warehouse logistics, freight customs, and vendor procurement.")
+                .minExperienceYears(0)
+                .salaryMax(BigDecimal.ZERO)
+                .build();
+        Resume csResume = Resume.builder()
+                .id(10L)
+                .title("Computer Science Undergraduate")
+                .parsedText("Proficient in Java, Spring Boot, C++, MySQL, Data Structures and Algorithms.")
+                .yearsOfExperience(0)
+                .build();
+
+        MatchResult detailScore = service.calculate(supplyChain, csResume);
+        MatchResult applyScore = service.calculate(supplyChain, csResume);
+
+        assertThat(detailScore.score()).isEqualByComparingTo(applyScore.score());
+        assertThat(detailScore.score()).isLessThan(new BigDecimal("50.00"));
+        assertThat(detailScore.skillMatch()).isLessThan(0.20);
     }
 }

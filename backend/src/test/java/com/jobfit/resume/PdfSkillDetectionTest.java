@@ -104,4 +104,25 @@ class PdfSkillDetectionTest {
         // C++ alone must not falsely trigger standalone C.
         assertThat(matched).doesNotContain("C");
     }
+
+    @Test
+    @DisplayName("Avoids prose false positives for react, embedded, Go-to, Grade C, and initials like C.")
+    void avoidsProseFalsePositivesForAmbiguousSkills() {
+        List<Skill> ambiguousTaxonomy = List.of(
+                skill(5, "Go"),
+                skill(9, "React"),
+                skill(42, "C"),
+                skill(49, "Embedded Systems")
+        );
+
+        String prose = "Able to react quickly to feedback, embedded in a cross-functional team, "
+                + "Go-to person for vendor logistics, Grade C safety protocol, John C. Smith, C-level reporting.";
+
+        assertThat(parser.detectSkills(prose, ambiguousTaxonomy)).isEmpty();
+
+        String genuine = "Built Embedded Software in C/C++ and microservices in Go with a React.js dashboard.";
+        assertThat(parser.detectSkills(genuine, ambiguousTaxonomy))
+                .extracting(Skill::getName)
+                .containsExactlyInAnyOrder("Go", "React", "C", "Embedded Systems");
+    }
 }
