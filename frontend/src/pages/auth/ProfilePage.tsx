@@ -7,6 +7,7 @@ import {
   Loader2,
   Mail,
   Save,
+  Send,
   ShieldAlert,
   UserCircle,
 } from 'lucide-react';
@@ -73,6 +74,30 @@ export function ProfilePage() {
   const { user, updateCurrentUser } = useAuth();
   const [profileServerError, setProfileServerError] = useState<string | null>(null);
   const [passwordServerError, setPasswordServerError] = useState<string | null>(null);
+  const [sendingVerification, setSendingVerification] = useState(false);
+  const [verificationCooldown, setVerificationCooldown] = useState(0);
+
+  useEffect(() => {
+    if (verificationCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setVerificationCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [verificationCooldown]);
+
+  const handleResendVerification = async () => {
+    if (sendingVerification || verificationCooldown > 0) return;
+    setSendingVerification(true);
+    try {
+      const msg = await authApi.resendVerification();
+      toast.success(msg || 'Verification email sent! Please check your inbox.');
+      setVerificationCooldown(60);
+    } catch (error) {
+      toast.error(parseApiError(error, 'Could not send verification email. Please try again.').message);
+    } finally {
+      setSendingVerification(false);
+    }
+  };
 
   const profileForm = useForm<ProfileFormValues>({
     resolver: zodResolver(profileSchema),
@@ -190,20 +215,53 @@ export function ProfilePage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {user.emailVerified ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-200 bg-accent-50 px-3 py-1 text-xs font-semibold text-accent-800">
                 <BadgeCheck className="h-4 w-4 text-accent-600" aria-hidden="true" />
                 Email Verified
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900">
-                <ShieldAlert className="h-4 w-4 text-amber-700" aria-hidden="true" />
-                Email Unverified
-              </span>
+              <>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900">
+                  <ShieldAlert className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                  Email Unverified
+                </span>
+                <button
+                  type="button"
+                  onClick={handleResendVerification}
+                  disabled={sendingVerification || verificationCooldown > 0}
+                  className="btn-primary py-1.5 text-xs"
+                >
+                  {sendingVerification ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {sendingVerification
+                      ? 'Sending...'
+                      : verificationCooldown > 0
+                        ? `Resend in ${verificationCooldown}s`
+                        : 'Verify Your Email'}
+                  </span>
+                </button>
+              </>
             )}
           </div>
         </div>
+
+        {!user.emailVerified && (
+          <div className="mt-4 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <Mail className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <p className="text-xs leading-relaxed sm:text-sm">
+                Your email address (<strong>{user.email}</strong>) is not verified yet. Click{' '}
+                <strong>Verify Your Email</strong> to receive a fresh 24-hour verification link.
+              </p>
+            </div>
+          </div>
+        )}
       </section>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

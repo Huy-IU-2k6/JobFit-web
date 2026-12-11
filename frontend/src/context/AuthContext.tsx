@@ -11,13 +11,22 @@ import {
 import toast from 'react-hot-toast';
 import { authApi } from '@/api/authApi';
 import { tokenStorage } from '@/api/tokenStorage';
-import type { AuthResponse, LoginPayload, RegisterPayload, UserProfile } from '@/types';
+import type {
+  AuthResponse,
+  GoogleCompleteRegistrationPayload,
+  LoginPayload,
+  RegisterPayload,
+  Role,
+  UserProfile,
+} from '@/types';
 
 interface AuthContextValue {
   user: UserProfile | null;
   isAuthenticated: boolean;
   isInitializing: boolean;
   login: (payload: LoginPayload) => Promise<AuthResponse>;
+  loginWithGoogle: (idToken: string, role?: Role) => Promise<AuthResponse>;
+  completeGoogleRegistration: (payload: GoogleCompleteRegistrationPayload) => Promise<AuthResponse>;
   register: (payload: RegisterPayload) => Promise<AuthResponse>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<UserProfile | null>;
@@ -81,16 +90,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (payload: LoginPayload): Promise<AuthResponse> => {
     const authData = await authApi.login(payload);
     expiredNotifiedRef.current = false;
-    tokenStorage.setSession(authData.accessToken, authData.refreshToken, authData.user);
-    setUser(authData.user);
+    if (authData.accessToken && authData.refreshToken && authData.user) {
+      tokenStorage.setSession(authData.accessToken, authData.refreshToken, authData.user);
+      setUser(authData.user);
+    }
     return authData;
   }, []);
+
+  const loginWithGoogle = useCallback(async (idToken: string, role?: Role): Promise<AuthResponse> => {
+    const authData = await authApi.loginWithGoogle(idToken, role);
+    if (!authData.needsRegistration && authData.accessToken && authData.refreshToken && authData.user) {
+      expiredNotifiedRef.current = false;
+      tokenStorage.setSession(authData.accessToken, authData.refreshToken, authData.user);
+      setUser(authData.user);
+    }
+    return authData;
+  }, []);
+
+  const completeGoogleRegistration = useCallback(
+    async (payload: GoogleCompleteRegistrationPayload): Promise<AuthResponse> => {
+      const authData = await authApi.completeGoogleRegistration(payload);
+      expiredNotifiedRef.current = false;
+      if (authData.accessToken && authData.refreshToken && authData.user) {
+        tokenStorage.setSession(authData.accessToken, authData.refreshToken, authData.user);
+        setUser(authData.user);
+      }
+      return authData;
+    },
+    [],
+  );
 
   const register = useCallback(async (payload: RegisterPayload): Promise<AuthResponse> => {
     const authData = await authApi.register(payload);
     expiredNotifiedRef.current = false;
-    tokenStorage.setSession(authData.accessToken, authData.refreshToken, authData.user);
-    setUser(authData.user);
+    if (authData.accessToken && authData.refreshToken && authData.user) {
+      tokenStorage.setSession(authData.accessToken, authData.refreshToken, authData.user);
+      setUser(authData.user);
+    }
     return authData;
   }, []);
 
@@ -130,12 +166,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAuthenticated: Boolean(user),
       isInitializing,
       login,
+      loginWithGoogle,
+      completeGoogleRegistration,
       register,
       logout,
       refreshProfile,
       updateCurrentUser,
     }),
-    [user, isInitializing, login, register, logout, refreshProfile, updateCurrentUser],
+    [
+      user,
+      isInitializing,
+      login,
+      loginWithGoogle,
+      completeGoogleRegistration,
+      register,
+      logout,
+      refreshProfile,
+      updateCurrentUser,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

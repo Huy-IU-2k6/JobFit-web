@@ -24,7 +24,13 @@ public class JwtService {
     private static final String CLAIM_USER_ID = "uid";
     private static final String CLAIM_ROLE = "role";
     private static final String CLAIM_TOKEN_TYPE = "type";
+    private static final String CLAIM_PASSWORD_HASH_FP = "pwh";
+    private static final String CLAIM_FULL_NAME = "name";
     private static final String TYPE_ACCESS = "ACCESS";
+    private static final String TYPE_PASSWORD_RESET = "PASSWORD_RESET";
+    private static final String TYPE_GOOGLE_SIGNUP = "GOOGLE_SIGNUP";
+    private static final long PASSWORD_RESET_TTL_MS = 30L * 60L * 1000L;
+    private static final long GOOGLE_SIGNUP_TTL_MS = 15L * 60L * 1000L;
     private static final int MIN_SECRET_BYTES = 32;
 
     private final JwtProperties jwtProperties;
@@ -89,6 +95,95 @@ public class JwtService {
         String tokenType = claims.get(CLAIM_TOKEN_TYPE, String.class);
         if (!TYPE_ACCESS.equals(tokenType)) {
             throw new JwtException("Invalid JWT token type");
+        }
+        return claims;
+    }
+
+    /**
+     * Generates a single-use, 30-minute signed JWT for password reset bound to a fingerprint of the
+     * user's current password hash (automatically invalidated as soon as the password changes).
+     */
+    public String generatePasswordResetToken(User user) {
+        Instant now = Instant.now();
+        Instant expiry = now.plusMillis(PASSWORD_RESET_TTL_MS);
+
+        return Jwts.builder()
+                .subject(user.getEmail())
+                .claim(CLAIM_USER_ID, user.getId())
+                .claim(CLAIM_TOKEN_TYPE, TYPE_PASSWORD_RESET)
+                .claim(CLAIM_PASSWORD_HASH_FP, passwordHashFingerprint(user.getPasswordHash()))
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(expiry))
+                .signWith(getSigningKey(), Jwts.SIG.HS256)
+                .compact();
+    }
+
+    /**
+     * Parses and verifies a password-reset JWT, rejecting access tokens or expired/tampered tokens.
+     */
+    public Claims parseAndValidatePasswordResetToken(String token) {
+        Claims claims = Jwts.parser()
+                .verifyWith(getSigningKey())
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
+
+        String tokenType = claims.get(CLAIM_TOKEN_TYPE, String.class);
+        if (!TYPE_PASSWORD_RESET.equals(tokenType)) {
+            throw new JwtException("Invalid password reset token type");
+        }
+        return claims;
+    }
+
+    /**
+     * Extracts the password-hash fingerprint embedded in a password-reset token.
+     */
+    public String extractPasswordHashFingerprint(Claims claims) {
+        return claims.get(CLAIM_PASSWORD_HASH_FP, String.class);
+    }
+
+    /**
+     * Computes a non-reversible 16-hex-character fingerprint of a BCrypt password hash so reset tokens
+     * become invalid immediately after the password is changed.
+     */
+    public String passwordHashFingerprint(String passwordHash) {
+        if (passwordHash == null || passwordHash.isBlank()) {
+            return "";
+        }
+        return TokenHashUtil.sha256Hex(passwordHash).substring(0, 16);
+    }
+
+    /**
+     * Generates a 15-minute signed onboarding token carrying a verified Google email so a first-time
+     * Google user can select their role and complete profile details before account creation.
+     */
+    public String generateGoogleSignupToken(String email, String fullName) {
+        Instant now = Instant.now();
+        Instant expiry = now.plusMillis(GOOGLE_SIGNUP_TTL_MS);
+
+        return Jwts.builder()
+                .subject(email)
+                .claim(CLAIM_FULL_NAME, fullName == null ? "" : fullName)
+                .claim(CLAIM_TOKEN_TYPE, TYPE_GOOGLE_SIGNUP)
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(expiry))
+                .signWith(getSigningKey(), Jwts.SIG.HS256)
+                .compact();
+    }
+
+    /**
+     * Parses and verifies a Google onboarding signup token.
+     */
+    public Claims parseAndValidateGoogleSignupToken(String token) {
+        Claims claims = Jwts.parser()
+                .verifyWith(getSigningKey())
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
+
+        String tokenType = claims.get(CLAIM_TOKEN_TYPE, String.class);
+        if (!TYPE_GOOGLE_SIGNUP.equals(tokenType)) {
+            throw new JwtException("Invalid Google signup token type");
         }
         return claims;
     }

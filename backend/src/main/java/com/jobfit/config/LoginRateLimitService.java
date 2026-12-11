@@ -20,6 +20,7 @@ public class LoginRateLimitService {
     private final int maxFailedAttempts;
     private final int windowMinutes;
     private final ConcurrentHashMap<String, Bucket> buckets = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Bucket> emailActionBuckets = new ConcurrentHashMap<>();
 
     public LoginRateLimitService(
             @Value("${app.rate-limit.login-max-failed-attempts:5}") int maxFailedAttempts,
@@ -68,10 +69,30 @@ public class LoginRateLimitService {
     }
 
     /**
+     * Enforces per-IP rate limiting on email-triggering endpoints (such as {@code /forgot-password}
+     * and {@code /resend-verification}) to prevent inbox bombing / SMTP abuse.
+     *
+     * @param actionKey logical endpoint key (e.g. request URI)
+     * @param clientIp  resolved client IP address
+     * @return {@code 0} when allowed, or seconds to wait before retrying when rate-limited
+     */
+    public long tryConsumeEmailAction(String actionKey, String clientIp) {
+        String bucketKey = (actionKey == null ? "email" : actionKey) + "|" + normalizeIp(clientIp);
+        Bucket bucket = emailActionBuckets.computeIfAbsent(bucketKey, ignored -> createNewBucket());
+        var probe = bucket.tryConsumeAndReturnRemaining(1);
+        if (probe.isConsumed()) {
+            return 0L;
+        }
+        long waitSeconds = TimeUnit.NANOSECONDS.toSeconds(probe.getNanosToWaitForRefill());
+        return Math.max(1L, waitSeconds + 1L);
+    }
+
+    /**
      * Clears all tracked buckets (intended for isolated test cleanup).
      */
     public void clearAll() {
         buckets.clear();
+        emailActionBuckets.clear();
     }
 
     private Bucket createNewBucket() {

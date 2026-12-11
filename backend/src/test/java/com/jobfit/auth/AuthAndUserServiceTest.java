@@ -11,9 +11,13 @@ import static org.mockito.Mockito.when;
 import com.jobfit.admin.audit.AuditLogService;
 import com.jobfit.auth.dto.AuthResponse;
 import com.jobfit.auth.dto.ChangePasswordRequest;
+import com.jobfit.auth.dto.ForgotPasswordRequest;
+import com.jobfit.auth.dto.GoogleCompleteRegistrationRequest;
+import com.jobfit.auth.dto.GoogleLoginRequest;
 import com.jobfit.auth.dto.LoginRequest;
 import com.jobfit.auth.dto.RefreshTokenRequest;
 import com.jobfit.auth.dto.RegisterRequest;
+import com.jobfit.auth.dto.ResetPasswordRequest;
 import com.jobfit.auth.dto.UpdateProfileRequest;
 import com.jobfit.auth.dto.UserProfileResponse;
 import com.jobfit.common.exception.BadRequestException;
@@ -53,6 +57,9 @@ class AuthAndUserServiceTest {
     @Mock
     private EmailService emailService;
 
+    @Mock
+    private GoogleTokenVerifier googleTokenVerifier;
+
     private PasswordEncoder passwordEncoder;
     private JwtService jwtService;
     private LoginRateLimitService loginRateLimitService;
@@ -76,7 +83,8 @@ class AuthAndUserServiceTest {
                 jwtService,
                 loginRateLimitService,
                 auditLogService,
-                emailService
+                emailService,
+                googleTokenVerifier
         );
         userService = new UserService(userRepository, refreshTokenRepository, passwordEncoder, auditLogService);
     }
@@ -260,5 +268,148 @@ class AuthAndUserServiceTest {
         assertThat(updated.getPhone()).isEqualTo("+84901234567");
         verify(auditLogService).record(eq(7L), eq("USER"), eq(7L), eq("UPDATE_PROFILE"),
                 any(), any(), eq("127.0.0.1"));
+    }
+
+    @Test
+    @DisplayName("loginWithGoogle returns onboarding signup token for new user, then completeGoogleRegistration creates account with chosen role and profile")
+    void loginWithGoogleTwoStepOnboardingCreatesAccountWithSelectedRole() {
+        when(googleTokenVerifier.verify("google-id-token"))
+                .thenReturn(new GoogleTokenVerifier.GoogleUserInfo("alice@gmail.com", "Alice Nguyen", "sub-123"));
+        when(userRepository.findByEmailIgnoreCase("alice@gmail.com")).thenReturn(Optional.empty());
+
+        AuthResponse step1 = authService.loginWithGoogle(new GoogleLoginRequest("google-id-token", null), "127.0.0.1");
+
+        assertThat(step1.isNeedsRegistration()).isTrue();
+        assertThat(step1.getAccessToken()).isNull();
+        assertThat(step1.getGoogleSignupToken()).isNotBlank();
+        assertThat(step1.getPendingEmail()).isEqualTo("alice@gmail.com");
+        assertThat(step1.getPendingFullName()).isEqualTo("Alice Nguyen");
+
+        when(userRepository.existsByEmailIgnoreCase("alice@gmail.com")).thenReturn(false);
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            u.setId(55L);
+            return u;
+        });
+
+        // Privileged roles must be rejected during public Google onboarding.
+        assertThatThrownBy(() -> authService.completeGoogleRegistration(
+                new GoogleCompleteRegistrationRequest(step1.getGoogleSignupToken(), Role.ADMIN, "Alice", null),
+                "127.0.0.1"
+        )).isInstanceOf(BadRequestException.class);
+
+        AuthResponse step2 = authService.completeGoogleRegistration(
+                new GoogleCompleteRegistrationRequest(
+                        step1.getGoogleSignupToken(),
+                        Role.EMPLOYER,
+                        "Alice HR",
+                        "+84901234567"
+                ),
+                "127.0.0.1"
+        );
+
+        assertThat(step2.isNeedsRegistration()).isFalse();
+        assertThat(step2.getAccessToken()).isNotBlank();
+        assertThat(step2.getUser().getEmail()).isEqualTo("alice@gmail.com");
+        assertThat(step2.getUser().getFullName()).isEqualTo("Alice HR");
+        assertThat(step2.getUser().getPhone()).isEqualTo("+84901234567");
+        assertThat(step2.getUser().getRole()).isEqualTo(Role.EMPLOYER);
+        assertThat(step2.getUser().isEmailVerified()).isTrue();
+        verify(auditLogService).record(eq(55L), eq("USER"), eq(55L), eq("REGISTER_GOOGLE"),
+                isNull(), any(), eq("127.0.0.1"));
+    }
+
+    @Test
+    @DisplayName("forgotPassword + resetPassword updates password, revokes sessions, and rejects token replay")
+    void resetPasswordIsSingleUseAndRevokesSessions() {
+        User user = User.builder()
+                .id(12L)
+                .email("seeker@jobfit.vn")
+                .passwordHash(passwordEncoder.encode("OldPass123!"))
+                .fullName("Seeker")
+                .role(Role.JOB_SEEKER)
+                .active(true)
+                .emailVerified(true)
+                .build();
+        when(userRepository.findByEmailIgnoreCase("seeker@jobfit.vn")).thenReturn(Optional.of(user));
+        when(userRepository.findById(12L)).thenReturn(Optional.of(user));
+        when(emailService.getAppBaseUrl()).thenReturn("http://localhost");
+
+        authService.requestPasswordReset(new ForgotPasswordRequest("seeker@jobfit.vn"), "127.0.0.1");
+        verify(emailService).sendText(eq("seeker@jobfit.vn"), eq("[JobFit] Reset your password"), any());
+
+        String resetToken = jwtService.generatePasswordResetToken(user);
+        authService.resetPassword(new ResetPasswordRequest(resetToken, "BrandNew123!"), "127.0.0.1");
+
+        assertThat(passwordEncoder.matches("BrandNew123!", user.getPasswordHash())).isTrue();
+        verify(refreshTokenRepository).revokeAllActiveByUserId(12L);
+
+        // Replaying the exact same reset token must fail because passwordHash fingerprint changed.
+        assertThatThrownBy(() -> authService.resetPassword(new ResetPasswordRequest(resetToken, "Another123!"), "127.0.0.1"))
+                .isInstanceOf(BadRequestException.class);
+    }
+
+    @Test
+    @DisplayName("resendVerificationEmail sends fresh token for unverified user and skips verified user")
+    void resendVerificationEmailWorksForUnverifiedOnly() {
+        User unverified = User.builder()
+                .id(20L)
+                .email("newbie@gmail.com")
+                .fullName("Newbie")
+                .role(Role.JOB_SEEKER)
+                .active(true)
+                .emailVerified(false)
+                .build();
+        when(userRepository.findById(20L)).thenReturn(Optional.of(unverified));
+        when(emailService.getAppBaseUrl()).thenReturn("http://localhost");
+
+        boolean sent = authService.resendVerificationEmail(20L, "127.0.0.1");
+
+        assertThat(sent).isTrue();
+        assertThat(unverified.getEmailVerificationToken()).isNotBlank();
+        verify(emailService).sendText(eq("newbie@gmail.com"), eq("[JobFit] Verify your email address"), any());
+
+        unverified.setEmailVerified(true);
+        assertThat(authService.resendVerificationEmail(20L, "127.0.0.1")).isFalse();
+    }
+
+    @Test
+    @DisplayName("loginWithGoogle prevents pre-account takeover by rotating password and revoking sessions on unverified accounts")
+    void loginWithGooglePreventsPreAccountTakeover() {
+        String attackerPassword = "AttackerPassword123!";
+        User preRegistered = User.builder()
+                .id(31L)
+                .email("victim@gmail.com")
+                .passwordHash(passwordEncoder.encode(attackerPassword))
+                .fullName("Victim")
+                .role(Role.JOB_SEEKER)
+                .active(true)
+                .emailVerified(false)
+                .build();
+        when(googleTokenVerifier.verify("victim-google-token"))
+                .thenReturn(new GoogleTokenVerifier.GoogleUserInfo("victim@gmail.com", "Victim", "sub-999"));
+        when(userRepository.findByEmailIgnoreCase("victim@gmail.com")).thenReturn(Optional.of(preRegistered));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AuthResponse response = authService.loginWithGoogle(
+                new GoogleLoginRequest("victim-google-token", null), "127.0.0.1");
+
+        assertThat(response.getUser().isEmailVerified()).isTrue();
+        assertThat(passwordEncoder.matches(attackerPassword, preRegistered.getPasswordHash())).isFalse();
+        verify(refreshTokenRepository).revokeAllActiveByUserId(31L);
+    }
+
+    @Test
+    @DisplayName("email action rate limiter blocks forgot-password and resend-verification after 5 requests per minute")
+    void emailActionRateLimiterBlocksAfterBurst() {
+        for (int i = 0; i < 5; i++) {
+            assertThat(loginRateLimitService.tryConsumeEmailAction("/api/v1/auth/forgot-password", "10.0.0.9"))
+                    .isZero();
+        }
+        assertThat(loginRateLimitService.tryConsumeEmailAction("/api/v1/auth/forgot-password", "10.0.0.9"))
+                .isPositive();
+        // Separate endpoint bucket for resend-verification is tracked independently.
+        assertThat(loginRateLimitService.tryConsumeEmailAction("/api/v1/auth/resend-verification", "10.0.0.9"))
+                .isZero();
     }
 }
