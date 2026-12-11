@@ -40,12 +40,23 @@ export interface UserProfile {
 }
 
 export interface AuthResponse {
-  accessToken: string;
-  refreshToken: string;
+  accessToken?: string;
+  refreshToken?: string;
   tokenType: string;
   expiresIn: number;
-  user: UserProfile;
+  user?: UserProfile;
   verificationRequired: boolean;
+  needsRegistration?: boolean;
+  googleSignupToken?: string;
+  pendingEmail?: string;
+  pendingFullName?: string;
+}
+
+export interface GoogleCompleteRegistrationPayload {
+  signupToken: string;
+  role: 'JOB_SEEKER' | 'EMPLOYER';
+  fullName: string;
+  phone?: string;
 }
 
 export interface LoginPayload {

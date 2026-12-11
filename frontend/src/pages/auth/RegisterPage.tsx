@@ -126,7 +126,7 @@ export function RegisterPage() {
       });
 
       toast.success('Account created! Check your inbox to verify your email.');
-      navigate(getDefaultRouteForRole(authData.user.role), { replace: true });
+      navigate(getDefaultRouteForRole(authData.user?.role ?? values.role), { replace: true });
     } catch (error) {
       const parsed = parseApiError(error, 'Registration failed. Please review your details.');
       setServerError(parsed.message);

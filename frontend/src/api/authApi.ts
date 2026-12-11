@@ -2,6 +2,7 @@ import type {
   ApiResponse,
   AuthResponse,
   ChangePasswordPayload,
+  GoogleCompleteRegistrationPayload,
   LoginPayload,
   RegisterPayload,
   Role,
@@ -36,6 +37,12 @@ export const authApi = {
       ...(role ? { role } : {}),
     });
     if (!data.data) throw new Error('Empty Google login response from server.');
+    return data.data;
+  },
+
+  async completeGoogleRegistration(payload: GoogleCompleteRegistrationPayload): Promise<AuthResponse> {
+    const { data } = await axiosClient.post<ApiResponse<AuthResponse>>('/auth/google/complete', payload);
+    if (!data.data) throw new Error('Empty Google registration response from server.');
     return data.data;
   },
 
