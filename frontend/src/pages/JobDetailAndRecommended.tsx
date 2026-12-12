@@ -11,10 +11,12 @@ import {
   ExternalLink,
   MapPin,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { marketplaceApi, type JobItem } from '@/api/marketplaceApi';
+import { ConfirmationModal } from '@/components/ConfirmationModal';
 import { EmptyState } from '@/components/EmptyState';
 import { FormattedDescription } from '@/components/FormattedDescription';
 import { ApplyModal } from '@/components/pipeline/ApplyModal';
@@ -40,6 +42,7 @@ export function JobDetailPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const isJobSeeker = isAuthenticated && user?.role === 'JOB_SEEKER';
+  const isAdmin = isAuthenticated && user?.role === 'ADMIN';
 
   const backToJobsUrl = (() => {
     const state = location.state as { fromSearch?: string } | null;
@@ -59,6 +62,8 @@ export function JobDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [openApply, setOpenApply] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -104,6 +109,21 @@ export function JobDetailPage() {
       return;
     }
     setOpenApply(true);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!job || deleting) return;
+    setDeleting(true);
+    try {
+      await marketplaceApi.deleteJob(job.id);
+      toast.success(`Deleted job "${job.title}".`);
+      setConfirmDeleteOpen(false);
+      navigate(backToJobsUrl, { replace: true });
+    } catch (err) {
+      toast.error(parseApiError(err, 'Could not delete job posting.').message);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   if (loading) {
@@ -198,7 +218,17 @@ export function JobDetailPage() {
                 Original Posting
               </a>
             )}
-            {job.status === 'OPEN' && (
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteOpen(true)}
+                className="btn-danger"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                Delete Job
+              </button>
+            )}
+            {!isAdmin && job.status === 'OPEN' && (
               <>
                 <button type="button" onClick={handleToggleSave} className="btn-secondary">
                   {job.saved ? (
@@ -264,6 +294,17 @@ export function JobDetailPage() {
           onClose={() => setOpenApply(false)}
         />
       )}
+
+      <ConfirmationModal
+        open={confirmDeleteOpen}
+        title="Delete Job Posting"
+        description={`Are you sure you want to remove "${job.title}" from JobFit? This soft-deletes the job and records an audit log entry.`}
+        confirmLabel="Delete Job"
+        variant="danger"
+        isLoading={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
     </div>
   );
 }

@@ -23,6 +23,7 @@ import {
   type SavedSearchItem,
   type SkillItem,
 } from '@/api/marketplaceApi';
+import { ConfirmationModal } from '@/components/ConfirmationModal';
 import { EmptyState } from '@/components/EmptyState';
 import { ExternalJobSyncPanel } from '@/components/ExternalJobSyncPanel';
 import { HighlightText } from '@/components/HighlightText';
@@ -184,6 +185,8 @@ export function JobBoardPage() {
     title: string;
     companyName?: string;
   } | null>(null);
+  const [deletingJob, setDeletingJob] = useState<{ id: number; title: string } | null>(null);
+  const [isDeletingJob, setIsDeletingJob] = useState(false);
 
   // Sync active filters to URL search params and sessionStorage so Back navigation restores them.
   useEffect(() => {
@@ -369,6 +372,21 @@ export function JobBoardPage() {
       title: job.title,
       companyName: job.companyName ?? undefined,
     });
+  };
+
+  const handleConfirmDeleteJob = async () => {
+    if (!deletingJob || isDeletingJob) return;
+    setIsDeletingJob(true);
+    try {
+      await marketplaceApi.deleteJob(deletingJob.id);
+      toast.success(`Deleted job "${deletingJob.title}".`);
+      setDeletingJob(null);
+      await fetchJobs();
+    } catch (err) {
+      toast.error(parseApiError(err, 'Could not delete job posting.').message);
+    } finally {
+      setIsDeletingJob(false);
+    }
   };
 
   const activeQuery = filters.q ?? '';
@@ -829,31 +847,44 @@ export function JobBoardPage() {
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2 sm:flex-col sm:items-stretch">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenApply(job)}
-                    className="btn-accent flex-1 justify-center sm:w-32"
-                  >
-                    Apply Now
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleSaveJob(job)}
-                    className="btn-secondary flex-1 justify-center sm:w-32"
-                    aria-pressed={job.saved}
-                  >
-                    {job.saved ? (
-                      <>
-                        <BookmarkCheck className="h-4 w-4 text-brand-700" aria-hidden="true" />
-                        Saved
-                      </>
-                    ) : (
-                      <>
-                        <Bookmark className="h-4 w-4" aria-hidden="true" />
-                        Save
-                      </>
-                    )}
-                  </button>
+                  {isAdmin ? (
+                    <button
+                      type="button"
+                      onClick={() => setDeletingJob({ id: job.id, title: job.title })}
+                      className="btn-danger flex-1 justify-center sm:w-32"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      Delete
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenApply(job)}
+                        className="btn-accent flex-1 justify-center sm:w-32"
+                      >
+                        Apply Now
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSaveJob(job)}
+                        className="btn-secondary flex-1 justify-center sm:w-32"
+                        aria-pressed={job.saved}
+                      >
+                        {job.saved ? (
+                          <>
+                            <BookmarkCheck className="h-4 w-4 text-brand-700" aria-hidden="true" />
+                            Saved
+                          </>
+                        ) : (
+                          <>
+                            <Bookmark className="h-4 w-4" aria-hidden="true" />
+                            Save
+                          </>
+                        )}
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </article>
@@ -883,6 +914,17 @@ export function JobBoardPage() {
           onClose={() => setApplyingJob(null)}
         />
       )}
+
+      <ConfirmationModal
+        open={Boolean(deletingJob)}
+        title="Delete Job Posting"
+        description={`Are you sure you want to remove "${deletingJob?.title ?? ''}" from the Public Job Board? This soft-deletes the job and records an audit log entry.`}
+        confirmLabel="Delete Job"
+        variant="danger"
+        isLoading={isDeletingJob}
+        onConfirm={handleConfirmDeleteJob}
+        onCancel={() => setDeletingJob(null)}
+      />
     </div>
   );
 }
