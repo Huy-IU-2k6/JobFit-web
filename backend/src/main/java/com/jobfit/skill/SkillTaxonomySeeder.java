@@ -122,7 +122,7 @@ public class SkillTaxonomySeeder implements ApplicationRunner {
             }
 
             List<Skill> titleMatches = parser.detectSkills(job.getTitle(), catalog);
-            List<Skill> bodyMatches = parser.detectSkills(job.getDescription(), catalog);
+            List<Skill> bodyMatches = parser.detectSkillsInJobDescription(job.getDescription(), catalog);
 
             Set<Long> validDetectedSkillIds = new HashSet<>();
             for (Skill s : titleMatches) {
