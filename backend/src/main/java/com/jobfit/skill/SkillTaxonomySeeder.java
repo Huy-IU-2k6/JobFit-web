@@ -105,8 +105,19 @@ public class SkillTaxonomySeeder implements ApplicationRunner {
         List<Skill> catalog = skillRepository.findAllByOrderByNameAsc();
         int enrichedJobs = 0;
         int addedLinks = 0;
+        int deduplicatedJobs = 0;
+        Set<String> seenExternalKeys = new HashSet<>();
 
         for (Job job : externalJobs) {
+            String companyName = job.getCompany() != null ? job.getCompany().getName() : "";
+            String dedupeKey = ExternalJobSyncService.buildDedupeKey(companyName, job.getTitle(), job.getLocation());
+            if (!seenExternalKeys.add(dedupeKey)) {
+                job.setDeleted(true);
+                jobRepository.save(job);
+                deduplicatedJobs++;
+                continue;
+            }
+
             boolean modified = false;
 
             if (job.getDescription() != null
@@ -189,9 +200,9 @@ public class SkillTaxonomySeeder implements ApplicationRunner {
             }
         }
 
-        if (enrichedJobs > 0) {
-            log.info("SkillTaxonomySeeder enriched {} existing synced jobs with {} newly matched skills",
-                    enrichedJobs, addedLinks);
+        if (enrichedJobs > 0 || deduplicatedJobs > 0) {
+            log.info("SkillTaxonomySeeder enriched {} existing synced jobs (+{} skills) and removed {} duplicate external postings",
+                    enrichedJobs, addedLinks, deduplicatedJobs);
         }
     }
 }

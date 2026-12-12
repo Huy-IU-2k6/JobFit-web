@@ -73,13 +73,29 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     boolean existsBySlugAndIdNot(String slug, Long id);
 
     /**
-     * Loads active jobs synced from external career portals so newly added taxonomy skills
-     * can be linked automatically without resetting existing database data.
+     * Detects semantic duplicates (same company, title, and location) across active jobs so
+     * external career boards that publish multiple posting IDs for the same role are not duplicated.
      */
-    @EntityGraph(attributePaths = {"skills", "skills.skill"})
+    @Query("SELECT CASE WHEN COUNT(j) > 0 THEN true ELSE false END FROM Job j "
+            + "WHERE j.deleted = false "
+            + "AND LOWER(j.title) = LOWER(:title) "
+            + "AND LOWER(j.company.name) = LOWER(:companyName) "
+            + "AND LOWER(j.location) = LOWER(:location)")
+    boolean existsActiveByTitleCompanyAndLocation(
+            @Param("title") String title,
+            @Param("companyName") String companyName,
+            @Param("location") String location
+    );
+
+    /**
+     * Loads active jobs synced from external career portals so newly added taxonomy skills
+     * can be linked and duplicate external postings deduplicated automatically on startup.
+     */
+    @EntityGraph(attributePaths = {"company", "skills", "skills.skill"})
     @Query("SELECT DISTINCT j FROM Job j WHERE j.deleted = false AND ("
             + "j.slug LIKE 'sr-%' OR j.slug LIKE 'gh-%' OR j.slug LIKE 'ashby-%' "
-            + "OR j.slug LIKE 'an-%' OR j.slug LIKE 'remotive-%')")
+            + "OR j.slug LIKE 'an-%' OR j.slug LIKE 'remotive-%') "
+            + "ORDER BY j.id ASC")
     List<Job> findAllActiveExternalJobs();
 
     /**
