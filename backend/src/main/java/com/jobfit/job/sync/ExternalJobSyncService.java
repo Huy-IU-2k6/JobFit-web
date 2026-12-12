@@ -586,7 +586,7 @@ public class ExternalJobSyncService {
 
         // Reuse the synonym- and boundary-aware PdfParserService matcher for consistent skill tagging.
         List<Skill> primaryMatches = pdfParserService.detectSkills(primaryText, catalogSkills);
-        List<Skill> secondaryMatches = pdfParserService.detectSkills(description, catalogSkills);
+        List<Skill> secondaryMatches = pdfParserService.detectSkillsInJobDescription(description, catalogSkills);
 
         Map<Long, JobSkill> matched = new LinkedHashMap<>();
         for (Skill skill : primaryMatches) {

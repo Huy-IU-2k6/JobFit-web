@@ -114,6 +114,14 @@ public class PdfParserService {
         return detected;
     }
 
+    /**
+     * Detects skills in a job posting, ignoring the company profile, benefits and legal sections.
+     * A posting's "Company Description" describes everything the employer does, not this job.
+     */
+    public List<Skill> detectSkillsInJobDescription(String description, Collection<Skill> skills) {
+        return detectSkills(JobDescriptionFilter.jobSpecificText(description), skills);
+    }
+
     static List<String> aliases(String skillName) {
         if (skillName == null || skillName.isBlank()) {
             return List.of();
