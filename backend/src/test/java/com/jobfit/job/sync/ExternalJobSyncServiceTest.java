@@ -338,6 +338,46 @@ class ExternalJobSyncServiceTest {
                 "Staff Platform Architect", "Lead cloud architecture.")).isEqualTo(5);
     }
 
+    @Test
+    void syncDeduplicatesSameCompanyTitleAndLocationAcrossDifferentPostingSlugs() {
+        NormalizedExternalJob first = new NormalizedExternalJob(
+                "sr-boschgroup-1001", "Bosch Official Careers", "Software Engineer (Java)",
+                "Bosch Group", "Software", "Ho Chi Minh City, Vietnam", "HYBRID", "FULL_TIME",
+                null, "<p>Build Java backend systems</p>", "https://jobs.smartrecruiters.com/BoschGroup/1001", List.of()
+        );
+        NormalizedExternalJob duplicateInBatch = new NormalizedExternalJob(
+                "sr-boschgroup-1002", "Bosch Official Careers", "Software Engineer (Java)",
+                "Bosch Group", "Software", "Ho Chi Minh City, Vietnam", "HYBRID", "FULL_TIME",
+                null, "<p>Build Java backend systems</p>", "https://jobs.smartrecruiters.com/BoschGroup/1002", List.of()
+        );
+        NormalizedExternalJob duplicateInDb = new NormalizedExternalJob(
+                "sr-boschgroup-1003", "Bosch Official Careers", "Senior QA Engineer",
+                "Bosch Group", "QA", "Ho Chi Minh City, Vietnam", "ONSITE", "FULL_TIME",
+                null, "<p>QA automation</p>", "https://jobs.smartrecruiters.com/BoschGroup/1003", List.of()
+        );
+
+        when(smartRecruitersJobClient.fetchCompanyJobs(eq("BoschGroup"), any(), any(), anyInt()))
+                .thenReturn(List.of(first, duplicateInBatch, duplicateInDb));
+        when(skillRepository.findAllByOrderByNameAsc()).thenReturn(List.of());
+        when(jobRepository.existsBySlug(any())).thenReturn(false);
+        when(jobRepository.existsActiveByTitleCompanyAndLocation("Software Engineer (Java)", "Bosch Group", "Ho Chi Minh City, Vietnam"))
+                .thenReturn(false);
+        when(jobRepository.existsActiveByTitleCompanyAndLocation("Senior QA Engineer", "Bosch Group", "Ho Chi Minh City, Vietnam"))
+                .thenReturn(true);
+        when(companyRepository.findByTaxCodeIgnoreCase(any())).thenReturn(Optional.empty());
+        stubSavingRepositories();
+
+        ExternalJobSyncResponse result = syncService.syncExternalJobs(
+                new ExternalJobSyncRequest("SMARTRECRUITERS", "BoschGroup", null, "Ho Chi Minh", null, 10),
+                1L,
+                "127.0.0.1"
+        );
+
+        assertThat(result.imported()).isEqualTo(1);
+        assertThat(result.skippedDuplicates()).isEqualTo(2);
+        assertThat(result.importedJobs()).extracting(j -> j.title()).containsExactly("Software Engineer (Java)");
+    }
+
     private void stubSavingRepositories() {
         AtomicLong companyIds = new AtomicLong(100);
         when(companyRepository.save(any(Company.class))).thenAnswer(inv -> {

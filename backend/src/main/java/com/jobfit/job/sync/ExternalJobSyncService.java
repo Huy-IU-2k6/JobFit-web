@@ -25,6 +25,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -142,6 +143,7 @@ public class ExternalJobSyncService {
         int skillsLinked = 0;
         List<JobResponse> importedJobs = new ArrayList<>();
         Map<String, Company> companyCache = new LinkedHashMap<>();
+        Set<String> seenBatchKeys = new HashSet<>();
         LocalDate deadline = LocalDate.now(clock).plusDays(30);
 
         for (NormalizedExternalJob ext : filtered) {
@@ -159,7 +161,25 @@ public class ExternalJobSyncService {
                 continue;
             }
 
-            // Lazily enrich full SmartRecruiters descriptions only for newly imported jobs.
+            String cleanCompanyName = sanitizeAndTruncate(
+                    ext.companyName() != null && !ext.companyName().isBlank() ? ext.companyName() : "Tech Partner",
+                    200
+            );
+            String cleanTitle = sanitizeAndTruncate(ext.title(), 200);
+            String cleanLocation = sanitizeAndTruncate(
+                    ext.location() != null && !ext.location().isBlank() ? ext.location() : "Ho Chi Minh City, Vietnam",
+                    150
+            );
+
+            // Prevent duplicate postings published under different ATS posting IDs for the same role/location.
+            String dedupeKey = buildDedupeKey(cleanCompanyName, cleanTitle, cleanLocation);
+            if (!seenBatchKeys.add(dedupeKey)
+                    || jobRepository.existsActiveByTitleCompanyAndLocation(cleanTitle, cleanCompanyName, cleanLocation)) {
+                skippedDuplicates++;
+                continue;
+            }
+
+            // Lazily enrich full SmartRecruiters descriptions only for verified non-duplicate jobs.
             if (slug.startsWith("sr-")) {
                 NormalizedExternalJob enriched = smartRecruitersJobClient.enrichPostingDetails(ext);
                 if (enriched != null) {
@@ -167,10 +187,6 @@ public class ExternalJobSyncService {
                 }
             }
 
-            String cleanCompanyName = sanitizeAndTruncate(
-                    ext.companyName() != null && !ext.companyName().isBlank() ? ext.companyName() : "Tech Partner",
-                    200
-            );
             String taxCode = buildExternalTaxCode(cleanCompanyName);
             Company company = companyCache.get(taxCode);
             if (company == null) {
@@ -203,12 +219,7 @@ public class ExternalJobSyncService {
                 companyCache.put(taxCode, company);
             }
 
-            String cleanTitle = sanitizeAndTruncate(ext.title(), 200);
             String cleanDescription = buildCleanDescription(ext.descriptionHtml(), ext.sourceLabel(), ext.originalUrl());
-            String cleanLocation = sanitizeAndTruncate(
-                    ext.location() != null && !ext.location().isBlank() ? ext.location() : "Ho Chi Minh City, Vietnam",
-                    150
-            );
             BigDecimal[] salaryBounds = parseSalaryRange(ext.salaryRaw());
 
             Job job = Job.builder()
@@ -835,6 +846,23 @@ public class ExternalJobSyncService {
             return null;
         }
         return clean.length() > 255 ? clean.substring(0, 255) : clean;
+    }
+
+    /**
+     * Builds a canonical lowercase deduplication key from company name, job title, and location.
+     */
+    public static String buildDedupeKey(String companyName, String title, String location) {
+        String c = normalizeKeyPart(companyName);
+        String t = normalizeKeyPart(title);
+        String l = normalizeKeyPart(location);
+        return c + "|" + t + "|" + l;
+    }
+
+    private static String normalizeKeyPart(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
     }
 
     private String sanitizeAndTruncate(String value, int maxLen) {
